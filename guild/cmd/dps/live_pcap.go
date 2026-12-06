@@ -34,6 +34,7 @@ const (
 type liveCapture struct {
 	out    chan<- rawPacket
 	filter atomic.Pointer[string]
+	accept atomic.Pointer[portSet] // 同一份条件给原始套接字用(它收到的是全部 IP 包,在 Go 里滤)
 
 	mu   sync.Mutex
 	devs []*devState
@@ -52,6 +53,11 @@ func newLiveCapture(out chan<- rawPacket) *liveCapture {
 // wide 时放宽到全部 UDP:游戏开着却一直收不到游戏包,可能是代理把包转到了别的端口上,
 // 靠 Photon 包头认(解析器解不开的包直接丢),不管被转到哪都捡得回来
 func (c *liveCapture) setPorts(ports []uint16, wide bool) {
+	ps := &portSet{ports: map[uint16]bool{5056: true}, wide: wide}
+	for _, p := range ports {
+		ps.ports[p] = true
+	}
+	c.accept.Store(ps)
 	f := bpfFilter(ports)
 	if wide {
 		f = "udp or tcp port 5056"
@@ -92,6 +98,7 @@ func (c *liveCapture) run(ctx context.Context) {
 }
 
 func (c *liveCapture) rescan(ctx context.Context) {
+	c.rescanRaw(ctx)
 	ifs, err := pcap.FindAllDevs()
 	if err != nil {
 		slog.Warn("枚举网卡失败", "err", err)
@@ -101,19 +108,14 @@ func (c *liveCapture) rescan(ctx context.Context) {
 		if len(d.Addresses) == 0 && d.Name != `\Device\NPF_Loopback` {
 			continue // 没地址的接口抓不到东西;回环网卡没有地址但要抓
 		}
-		c.mu.Lock()
-		if c.open[d.Name] {
-			c.mu.Unlock()
+		desc := d.Description
+		if desc == "" {
+			desc = d.Name
+		}
+		ds := c.addDev(d.Name, desc, string(capture.Categorize(d.Name, d.Description)))
+		if ds == nil {
 			continue
 		}
-		c.open[d.Name] = true
-		ds := &devState{Name: d.Name, Desc: d.Description,
-			Category: string(capture.Categorize(d.Name, d.Description))}
-		if ds.Desc == "" {
-			ds.Desc = d.Name
-		}
-		c.devs = append(c.devs, ds)
-		c.mu.Unlock()
 		go c.listen(ctx, ds)
 	}
 }
@@ -169,6 +171,19 @@ func transportPayload(data []byte, lt layers.LinkType) []byte {
 		return t.Payload
 	}
 	return nil
+}
+
+// addDev 登记一路抓包源;已经登记过的返回 nil
+func (c *liveCapture) addDev(name, desc, category string) *devState {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.open[name] {
+		return nil
+	}
+	c.open[name] = true
+	ds := &devState{Name: name, Desc: desc, Category: category}
+	c.devs = append(c.devs, ds)
+	return ds
 }
 
 // openDevice 同公会客户端:immediate mode,读超时真的生效,退出不卡

@@ -214,7 +214,7 @@ func (e *engine) status() Status {
 		s := time.Since(last).Seconds()
 		st.LastPhotonS = &s
 	}
-	hasLoopback, vpnErr, exitLag := false, false, false
+	hasLoopback, vpnErr, exitLag, rawDenied := false, false, false, false
 	for _, d := range e.live.devices() {
 		ds := DevStatus{Desc: d.Desc, Category: d.Category, Packets: d.Packets.Load(),
 			Photon: d.Photon.Load(), Err: d.Err()}
@@ -228,18 +228,21 @@ func (e *engine) status() Status {
 		if d.Category == "exitlag" {
 			exitLag = true
 		}
+		if d.Category == "rawsocket" && strings.HasPrefix(ds.Err, "要以管理员身份运行") {
+			rawDenied = true
+		}
 	}
 	for _, p := range st.Proxies {
 		if p == "ExitLag" {
 			exitLag = true
 		}
 	}
-	st.Hints = e.hints(st, quiet, hasLoopback, vpnErr, exitLag)
+	st.Hints = e.hints(st, quiet, hasLoopback, vpnErr, exitLag, rawDenied)
 	return st
 }
 
 // hints 把「抓不到」翻成能照做的一句话
-func (e *engine) hints(st Status, quiet, hasLoopback, vpnErr, exitLag bool) []string {
+func (e *engine) hints(st Status, quiet, hasLoopback, vpnErr, exitLag, rawDenied bool) []string {
 	var h []string
 	if e.npcap.Message != "" {
 		h = append(h, e.npcap.Message)
@@ -251,9 +254,17 @@ func (e *engine) hints(st Status, quiet, hasLoopback, vpnErr, exitLag bool) []st
 		return append(h, "没找到游戏进程 Albion-Online.exe:进游戏之后这里会自动开始统计")
 	}
 	if !quiet {
+		if !e.meter.SelfKnown() {
+			h = append(h, "还没认出你自己:程序是游戏中途开的。切一次区(进出城门、传送)就能认出你和周围所有人的名字;"+
+				"在那之前打的伤害照样统计,名字显示成「未识别」")
+		}
 		return h
 	}
 	h = append(h, "游戏开着,但最近 15 秒一个游戏包都没收到(已经放宽到全部 UDP 也没有)。")
+	if rawDenied {
+		h = append(h, "右键 albion-dps.exe →「以管理员身份运行」:多开一路 Windows 原始套接字抓包,"+
+			"它在系统网络栈里的位置比 Npcap 高,加速器截走游戏包时可能还看得到")
+	}
 	var accel, proxies []string
 	for _, p := range st.Proxies {
 		if accelerators[p] {

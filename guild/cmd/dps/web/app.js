@@ -26,7 +26,7 @@ function color(row) {
   if (row.self) return "var(--self)";
   let h = 0;
   for (const c of String(row.id)) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return row.player ? `hsl(${h} 42% 36%)` : "hsl(0 0% 30%)";
+  return row.mob ? "hsl(0 0% 30%)" : `hsl(${h} 42% 36%)`;
 }
 async function refresh() {
   const q = new URLSearchParams({ seg: state.seg, mode: state.mode, players: state.players ? "1" : "0" });
@@ -65,7 +65,7 @@ function render() {
     bar.style.width = (r.value / top * 100).toFixed(1) + "%";
     bar.style.background = color(r);
     const txt = el("div", "txt");
-    const name = el("span", "name", `${i + 1}. ${r.name || (r.player ? "#" + r.id : "怪物 #" + r.id)}`);
+    const name = el("span", "name", `${i + 1}. ${r.name || (r.mob ? "怪物 #" + r.id : r.player ? "#" + r.id : "未识别 #" + r.id)}`);
     if (r.guild) name.append(el("small", null, r.guild));
     txt.append(name, el("span", "num", fmt(r.value)), el("span", "num ps", `${fmt(r.per_sec)}/秒`),
       el("span", "num pct", (r.pct * 100).toFixed(1) + "%"));

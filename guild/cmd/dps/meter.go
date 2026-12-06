@@ -27,6 +27,7 @@ type Actor struct {
 	Name   string
 	Guild  string
 	Player bool
+	Mob    bool // 见过 NewMob 的;既不是玩家也不是怪的是「未识别」(程序开之前就在视野里的)
 	Self   bool
 }
 
@@ -137,7 +138,7 @@ func (m *Meter) SawMob(id int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.ents[id]; !ok {
-		m.ents[id] = Actor{ID: id}
+		m.ents[id] = Actor{ID: id, Mob: true}
 	}
 }
 
@@ -157,8 +158,9 @@ func (m *Meter) Health(at time.Time, target, causer int64, spell int, delta floa
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	src, dst := m.lookup(causer), m.lookup(target)
-	// 怪打怪、不认识的打不认识的:和玩家无关,不开战斗
-	if !src.Player && !dst.Player {
+	// 怪打怪:和玩家无关,不开战斗。认不出的照样算:程序是游戏中途开的、还没切过区时,
+	// 连自己都认不出(2026-12-06 实况:打训练假人,一条都没进统计)
+	if src.Mob && dst.Mob {
 		return
 	}
 	m.events++
@@ -197,6 +199,13 @@ func (m *Meter) Health(at time.Time, target, causer int64, spell int, delta floa
 	}
 }
 
+// SelfKnown:认出自己没有(抓到过进图)
+func (m *Meter) SelfKnown() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.selfID != 0
+}
+
 // Reset 清掉所有战斗,认识的人留着
 func (m *Meter) Reset() {
 	m.mu.Lock()
@@ -220,6 +229,7 @@ type Row struct {
 	Name   string     `json:"name"`
 	Guild  string     `json:"guild,omitempty"`
 	Player bool       `json:"player"`
+	Mob    bool       `json:"mob"`
 	Self   bool       `json:"self"`
 	Value  float64    `json:"value"`
 	PerSec float64    `json:"per_sec"`
@@ -256,7 +266,7 @@ const (
 )
 
 // Snapshot 取一段的统计。seg:SegCurrent 当前(或刚打完的)那场,SegOverall 全部,正数是那场的 id。
-// playersOnly 时只列玩家(怪的伤害不列,但算总量时也不算)。spellName 把技能编号翻成名字
+// playersOnly 时不列怪(认不出的照样列,可能就是自己)。spellName 把技能编号翻成名字
 func (m *Meter) Snapshot(seg int, mode string, playersOnly bool, spellName func(int) string) (Segment, []FightInfo) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -289,7 +299,7 @@ func (m *Meter) Snapshot(seg int, mode string, playersOnly bool, spellName func(
 	}
 	secs := f.Seconds()
 	for _, s := range f.Actors {
-		if playersOnly && !s.Player {
+		if playersOnly && s.Mob {
 			continue
 		}
 		var v float64
@@ -306,7 +316,7 @@ func (m *Meter) Snapshot(seg int, mode string, playersOnly bool, spellName func(
 		if v <= 0 {
 			continue
 		}
-		r := Row{ID: s.ID, Name: s.Name, Guild: s.Guild, Player: s.Player, Self: s.Self,
+		r := Row{ID: s.ID, Name: s.Name, Guild: s.Guild, Player: s.Player, Mob: s.Mob, Self: s.Self,
 			Value: v, PerSec: v / secs, Hits: hits}
 		for id, sp := range spells {
 			r.Spells = append(r.Spells, SpellRow{Spell: id, Name: spellName(id), Value: sp.Amount,
@@ -355,8 +365,10 @@ func (m *Meter) info(f *Fight) FightInfo {
 	if top != nil {
 		if top.Name != "" {
 			target = top.Name
-		} else if !top.Player {
+		} else if top.Mob {
 			target = "怪物"
+		} else {
+			target = "未识别 #" + strconv.FormatInt(top.ID, 10)
 		}
 	}
 	fi.Label = fi.Start + " · " + target

@@ -25,6 +25,7 @@ func TestMeter_分场_伤害治疗_每秒(t *testing.T) {
 	m.Joined(1, "我")
 	m.SawCharacter(2, "队友", "公会")
 	m.SawMob(100)
+	m.SawMob(101)
 	m.Health(sec(0), 100, 1, 7, -300) // 我打怪
 	m.Health(sec(5), 100, 2, 9, -100) // 队友打怪
 	m.Health(sec(9), 1, 2, 11, 50)    // 队友奶我
@@ -73,6 +74,20 @@ func TestMeter_后认出的名字补上(t *testing.T) {
 	s, _ := m.Snapshot(SegCurrent, ModeDamage, false, noName)
 	if len(s.Rows) != 1 || s.Rows[0].Name != "路人" || !s.Rows[0].Player {
 		t.Fatalf("%+v", s.Rows)
+	}
+}
+
+// 程序是游戏中途开的:没抓到进图,认不出自己,打的也是开之前就在的假人。
+// 两边都认不出也要算,显示成「未识别」(2026-12-06 实况:打训练假人,一条都没进统计)
+func TestMeter_中途开认不出的也算(t *testing.T) {
+	m := NewMeter()
+	m.Health(sec(0), 900, 800, 7, -120)
+	s, _ := m.Snapshot(SegCurrent, ModeDamage, true, noName)
+	if len(s.Rows) != 1 || s.Rows[0].ID != 800 || s.Rows[0].Mob || s.Rows[0].Value != 120 || m.SelfKnown() {
+		t.Fatalf("%+v", s.Rows)
+	}
+	if !strings.Contains(s.Label, "未识别 #900") {
+		t.Fatalf("场名 %q", s.Label)
 	}
 }
 
@@ -151,7 +166,8 @@ func TestGuard_只接受本机同源(t *testing.T) {
 	}
 }
 
-// 真实录包(1.32.040,Martlock 传送门城里两场别人的决斗)走完整条链。录包不进仓库,不在就跳过
+// 真实录包(1.32.040,Martlock 传送门城里别人的决斗)走完整条链。录包开始前就在场、认不出身份的
+// 也算(中途开的情形),所以比只算已知玩家多。录包不进仓库,不在就跳过
 const localCapture = "../../internal/protocol/testdata/local/market-1.32.040.pcap"
 
 func TestLocalCapture_回放真实决斗(t *testing.T) {
@@ -166,7 +182,44 @@ func TestLocalCapture_回放真实决斗(t *testing.T) {
 	}
 	_, fights := m.Snapshot(SegOverall, ModeDamage, true, noName)
 	all, _ := m.Snapshot(SegOverall, ModeDamage, true, noName)
-	if m.Events() != 318 || len(fights) != 2 || all.Total != 7687 || all.Rows[0].Name != "Crrit" || all.Rows[0].Value != 2800 {
+	if m.Events() != 370 || len(fights) != 4 || all.Total != 12969 || all.Rows[0].Name != "Crrit" || all.Rows[0].Value != 3420 {
 		t.Fatalf("事件 %d、%d 场、合计 %v、第一 %+v", m.Events(), len(fights), all.Total, all.Rows[0])
+	}
+}
+
+// 原始套接字那一路收到的是整个 IPv4 包,自己拆 UDP、按端口滤
+func TestIPv4UDPPayload(t *testing.T) {
+	pkt := func(src, dst uint16, frag uint16, payload string) []byte {
+		b := make([]byte, 20+8+len(payload))
+		b[0], b[9] = 0x45, 17
+		b[6], b[7] = byte(frag>>8), byte(frag)
+		u := b[20:]
+		u[0], u[1], u[2], u[3] = byte(src>>8), byte(src), byte(dst>>8), byte(dst)
+		l := 8 + len(payload)
+		u[4], u[5] = byte(l>>8), byte(l)
+		copy(u[8:], payload)
+		return b
+	}
+	ps := &portSet{ports: map[uint16]bool{5056: true, 51146: true}}
+	if got := ipv4UDPPayload(pkt(5056, 40000, 0, "photon"), ps); string(got) != "photon" {
+		t.Fatalf("服务器端口:%q", got)
+	}
+	if got := ipv4UDPPayload(pkt(51146, 7000, 0x4000, "game"), ps); string(got) != "game" {
+		t.Fatalf("游戏端口(带不分片标志):%q", got)
+	}
+	if got := ipv4UDPPayload(pkt(1000, 2000, 0, "x"), ps); got != nil {
+		t.Fatal("别的端口要滤掉")
+	}
+	if got := ipv4UDPPayload(pkt(5056, 2000, 0x0010, "x"), ps); got != nil {
+		t.Fatal("非第一片要丢")
+	}
+	ps.wide = true
+	if got := ipv4UDPPayload(pkt(1000, 2000, 0, "any"), ps); string(got) != "any" {
+		t.Fatal("放宽后全部 UDP 都收")
+	}
+	tcp := pkt(5056, 1, 0, "x")
+	tcp[9] = 6
+	if ipv4UDPPayload(tcp, ps) != nil {
+		t.Fatal("TCP 不归这里")
 	}
 }
