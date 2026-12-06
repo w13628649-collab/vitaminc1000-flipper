@@ -6,7 +6,7 @@
 //	albion-dps -browser            用默认浏览器看,不开窗口
 //	albion-dps -replay x.pcap      回放录包,在终端打一张表(Linux 上也能跑,验证解码用)
 //	albion-dps -replay x.pcap -show  回放录包,在窗口里看
-//	albion-dps -dump-spells f.gz   从游戏目录生成内嵌的技能表
+//	albion-dps -dump-gamedata f.gz 从游戏目录生成内嵌的技能 / 怪物表
 //
 // 开了代理也能抓,办法见 live_pcap.go / gameproc_windows.go;实在抓不到时界面上会说该怎么改。
 package main
@@ -35,13 +35,13 @@ func main() {
 	replay := flag.String("replay", "", "回放这个 .pcap,打印统计后退出")
 	browser := flag.Bool("browser", false, "用默认浏览器看,不开窗口")
 	gameDir := flag.String("game-dir", "", "游戏安装目录(放 Albion-Online.exe 那层);默认从启动器进程找")
-	dumpSpells := flag.String("dump-spells", "", "从游戏目录读技能表,写到这个文件后退出")
+	dumpData := flag.String("dump-gamedata", "", "从游戏目录读技能 / 怪物表,写到这个文件后退出")
 	show := flag.Bool("show", false, "和 -replay 一起用:回放完在窗口里看,不打表")
 	flag.Parse()
 
-	spells.loadEmbedded()
-	if *dumpSpells != "" {
-		os.Exit(runDumpSpells(*gameDir, *dumpSpells))
+	gd.loadEmbedded()
+	if *dumpData != "" {
+		os.Exit(runDumpGameData(*gameDir, *dumpData))
 	}
 	if *replay != "" && !*show {
 		os.Exit(runReplay(*replay, *gameDir, os.Stdout))
@@ -55,7 +55,7 @@ func main() {
 	ch := make(chan rawPacket, 4096)
 	e.live = newLiveCapture(ch)
 	if *gameDir != "" {
-		go loadSpellsFrom(*gameDir)
+		go loadGameDataFrom(*gameDir)
 	}
 	if *replay != "" {
 		// 回放进同一个 Meter,只看不抓
@@ -99,7 +99,7 @@ func setupLog() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, f), nil)))
 }
 
-func runDumpSpells(dir, out string) int {
+func runDumpGameData(dir, out string) int {
 	if dir == "" {
 		dir = scanProcesses().gameDir
 	}
@@ -107,23 +107,23 @@ func runDumpSpells(dir, out string) int {
 		fmt.Fprintln(os.Stderr, "找不到游戏目录,用 -game-dir 指定")
 		return 1
 	}
-	rows, err := loadGameSpells(dir)
+	d, err := loadGameData(dir)
 	if err == nil {
-		err = dumpSpells(rows, out)
+		err = dumpGameData(d, out)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	fmt.Printf("%d 个技能 → %s\n", len(rows), out)
+	fmt.Printf("技能 %d、怪物 %d → %s\n", len(d.Spells), len(d.Mobs), out)
 	return 0
 }
 
 // runReplay 把录包喂进统计,打一张表
 func runReplay(path, gameDir string, w io.Writer) int {
 	if gameDir != "" {
-		if rows, err := loadGameSpells(gameDir); err == nil {
-			spells.set(rows, "游戏目录")
+		if d, err := loadGameData(gameDir); err == nil {
+			gd.set(d, "游戏目录")
 		} else {
 			fmt.Fprintln(os.Stderr, "读技能表失败,用内嵌表:", err)
 		}
@@ -138,7 +138,7 @@ func runReplay(path, gameDir string, w io.Writer) int {
 	}
 	fmt.Fprintf(w, "%s:%d 个包,%s → %s,伤害/治疗事件 %d 条\n", filepath.Base(path), st.Packets,
 		st.First.Local().Format("15:04:05"), st.Last.Local().Format("15:04:05"), m.Events())
-	_, fights := m.Snapshot(SegOverall, ModeDamage, true, spellName)
+	_, fights := m.Snapshot(SegOverall, ModeDamage, ScopePlayers, spellName)
 	sort.Slice(fights, func(i, j int) bool { return fights[i].ID < fights[j].ID })
 	for _, f := range fights {
 		printSeg(w, m, f.ID)
@@ -149,7 +149,7 @@ func runReplay(path, gameDir string, w io.Writer) int {
 
 func printSeg(w io.Writer, m *Meter, seg int) {
 	for _, mode := range []string{ModeDamage, ModeHeal} {
-		s, _ := m.Snapshot(seg, mode, true, spellName)
+		s, _ := m.Snapshot(seg, mode, ScopePlayers, spellName)
 		if len(s.Rows) == 0 {
 			continue
 		}
@@ -157,9 +157,6 @@ func printSeg(w io.Writer, m *Meter, seg int) {
 		fmt.Fprintf(w, "\n== %s · %s · %.0f 秒 · 合计 %.0f\n", s.Label, word, s.Seconds, s.Total)
 		for i, r := range s.Rows {
 			name := r.Name
-			if name == "" {
-				name = fmt.Sprintf("#%d", r.ID)
-			}
 			if r.Self {
 				name += "(我)"
 			}

@@ -154,7 +154,7 @@ func (e *engine) watchProcesses(ctx context.Context) {
 		}
 		e.mu.Unlock()
 		if load {
-			go loadSpellsFrom(p.gameDir)
+			go loadGameDataFrom(p.gameDir)
 		}
 		select {
 		case <-ctx.Done():
@@ -164,15 +164,16 @@ func (e *engine) watchProcesses(ctx context.Context) {
 	}
 }
 
-func loadSpellsFrom(dir string) {
+func loadGameDataFrom(dir string) {
 	t0 := time.Now()
-	rows, err := loadGameSpells(dir)
+	d, err := loadGameData(dir)
 	if err != nil {
-		slog.Warn("从游戏目录读技能表失败,用内嵌表", "dir", dir, "err", err)
+		slog.Warn("从游戏目录读技能 / 怪物表失败,用内嵌表", "dir", dir, "err", err)
 		return
 	}
-	spells.set(rows, fmt.Sprintf("游戏目录(%d 个技能)", len(rows)))
-	slog.Info("技能表已从游戏目录读入", "dir", dir, "spells", len(rows), "ms", time.Since(t0).Milliseconds())
+	gd.set(d, fmt.Sprintf("游戏目录(技能 %d、怪物 %d)", len(d.Spells), len(d.Mobs)))
+	slog.Info("技能 / 怪物表已从游戏目录读入", "dir", dir, "spells", len(d.Spells), "mobs", len(d.Mobs),
+		"ms", time.Since(t0).Milliseconds())
 }
 
 // ── 状态栏 ──
@@ -195,7 +196,9 @@ type Status struct {
 	LastPhotonS *float64    `json:"last_photon_s"` // 多少秒前收到最后一个游戏包;没收到过为 null
 	Events      int64       `json:"events"`
 	Spells      string      `json:"spells"`
-	Wide        bool        `json:"wide"` // 已放宽到全部 UDP
+	Party       int         `json:"party"`      // 队友人数(不含自己)
+	SelfKnown   bool        `json:"self_known"` // 认出自己没有
+	Wide        bool        `json:"wide"`       // 已放宽到全部 UDP
 	Hints       []string    `json:"hints"`
 }
 
@@ -207,7 +210,7 @@ func (e *engine) status() Status {
 	e.mu.Lock()
 	st := Status{Live: liveAvailable, GameRunning: len(e.proc.gamePIDs) > 0, GamePorts: e.ports,
 		Proxies: e.proc.proxies, PhotonTotal: e.photonTotal, Events: e.meter.Events(),
-		Spells: spells.Source(), Wide: e.wide, Hints: []string{}}
+		Spells: gd.Source(), Party: e.meter.PartySize(), SelfKnown: e.meter.SelfKnown(), Wide: e.wide, Hints: []string{}}
 	last, quiet := e.lastPhoton, e.quietLocked()
 	e.mu.Unlock()
 	if !last.IsZero() {
@@ -243,7 +246,7 @@ func (e *engine) status() Status {
 
 // hints 把「抓不到」翻成能照做的一句话
 func (e *engine) hints(st Status, quiet, hasLoopback, vpnErr, exitLag, rawDenied bool) []string {
-	var h []string
+	h := []string{} // 不能是 nil:JSON 里成了 null,界面 .map 就抛错、状态栏从此不再更新
 	if e.npcap.Message != "" {
 		h = append(h, e.npcap.Message)
 	}
@@ -254,7 +257,7 @@ func (e *engine) hints(st Status, quiet, hasLoopback, vpnErr, exitLag, rawDenied
 		return append(h, "没找到游戏进程 Albion-Online.exe:进游戏之后这里会自动开始统计")
 	}
 	if !quiet {
-		if !e.meter.SelfKnown() {
+		if !st.SelfKnown {
 			h = append(h, "还没认出你自己:程序是游戏中途开的。切一次区(进出城门、传送)就能认出你和周围所有人的名字;"+
 				"在那之前打的伤害照样统计,名字显示成「未识别」")
 		}

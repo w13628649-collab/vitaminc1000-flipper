@@ -20,60 +20,89 @@ func sec(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Sec
 
 func noName(int) string { return "" }
 
-func TestMeter_分场_伤害治疗_每秒(t *testing.T) {
+func TestMeter_分场_伤害治疗_每秒_只看自己和队伍(t *testing.T) {
 	m := NewMeter()
 	m.Joined(1, "我")
 	m.SawCharacter(2, "队友", "公会")
-	m.SawMob(100)
-	m.SawMob(101)
-	m.Health(sec(0), 100, 1, 7, -300) // 我打怪
-	m.Health(sec(5), 100, 2, 9, -100) // 队友打怪
-	m.Health(sec(9), 1, 2, 11, 50)    // 队友奶我
-	m.Health(sec(9), 100, 101, 3, -1) // 怪打怪:不进统计
+	m.SawCharacter(3, "路人", "")
+	m.PartySet([]string{"队友"})
+	m.SawMob(100, 0)
+	m.SawMob(101, 0)
+	m.Health(sec(0), 100, 1, 7, -300, 1, 2) // 我打怪
+	m.Health(sec(5), 100, 2, 9, -100, 2, 0) // 队友打怪
+	m.Health(sec(6), 100, 3, 9, -999, 2, 0) // 路人打怪
+	m.Health(sec(9), 1, 2, 11, 50, 0, 0)    // 队友奶我
+	m.Health(sec(9), 100, 101, 3, -1, 0, 0) // 怪打怪:不进统计
 	// 停了超过 8 秒:新的一场
-	m.Health(sec(30), 100, 1, 7, -40)
+	m.Health(sec(30), 100, 1, 7, -40, 1, 2)
 
-	s, fights := m.Snapshot(SegCurrent, ModeDamage, true, noName)
+	s, fights := m.Snapshot(SegCurrent, ModeDamage, ScopeParty, noName)
 	if len(fights) != 2 || s.ID != 2 || s.Total != 40 || len(s.Rows) != 1 || !s.Rows[0].Self {
 		t.Fatalf("当前应是第二场、只有我 40:%+v %v", s, fights)
 	}
-	first, _ := m.Snapshot(1, ModeDamage, true, noName)
+	first, _ := m.Snapshot(1, ModeDamage, ScopeParty, noName)
 	if first.Seconds != 9 || first.Total != 400 || first.Rows[0].Name != "我" || first.Rows[0].Value != 300 {
-		t.Fatalf("第一场 9 秒、我 300 队友 100:%+v", first)
+		t.Fatalf("第一场 9 秒、我 300 队友 100,路人不列:%+v", first)
 	}
 	if ps := first.Rows[0].PerSec; ps < 33.3 || ps > 33.4 {
 		t.Fatalf("我每秒 %v,应为 300/9", ps)
 	}
-	if first.Label != "20:00:00 · 怪物" && !strings.HasSuffix(first.Label, "· 怪物") {
-		t.Fatalf("场名应带挨打最多的那个:%q", first.Label)
+	if k := first.Rows[0].Kinds; len(k) != 2 || first.Rows[0].Targets[0].Value != 300 {
+		t.Fatalf("分类(物理 + 技能直击)和目标:%+v", first.Rows[0])
 	}
-	heal, _ := m.Snapshot(1, ModeHeal, true, noName)
+	if all, _ := m.Snapshot(1, ModeDamage, ScopePlayers, noName); all.Total != 1399 || all.Rows[0].Name != "路人" {
+		t.Fatalf("所有玩家:%+v", all)
+	}
+	heal, _ := m.Snapshot(1, ModeHeal, ScopeParty, noName)
 	if len(heal.Rows) != 1 || heal.Rows[0].Name != "队友" || heal.Rows[0].Value != 50 {
 		t.Fatalf("治疗:%+v", heal)
 	}
-	taken, _ := m.Snapshot(SegOverall, ModeTaken, false, noName)
-	if taken.Total != 440 || taken.Rows[0].ID != 100 || len(taken.Rows[0].Spells) != 2 {
-		t.Fatalf("承伤:怪挨了 440,按来源拆两行:%+v", taken)
+	taken, _ := m.Snapshot(SegOverall, ModeTaken, ScopeAll, noName)
+	if taken.Total != 1439 || taken.Rows[0].Key != "z1:100" || len(taken.Rows[0].Targets) != 3 {
+		t.Fatalf("承伤:怪挨了 1439,按来源拆三行:%+v", taken)
 	}
-	all, _ := m.Snapshot(SegOverall, ModeDamage, true, noName)
-	if all.Total != 440 || all.Label != "全部" {
+	// 「全部」的时长是各场之和(9 秒 + 第二场 0 秒按 1 秒算进去的那部分不加),不是从头到尾 30 秒
+	all, _ := m.Snapshot(SegOverall, ModeDamage, ScopeParty, noName)
+	if all.Total != 440 || all.Label != "全部" || all.Seconds != 9 {
 		t.Fatalf("全部:%+v", all)
 	}
 	m.Reset()
-	if s, f := m.Snapshot(SegCurrent, ModeDamage, true, noName); len(s.Rows) != 0 || len(f) != 0 {
+	if s, f := m.Snapshot(SegCurrent, ModeDamage, ScopeParty, noName); len(s.Rows) != 0 || len(f) != 0 {
 		t.Fatal("重置后应清空")
 	}
 }
 
-// 先挨打后看到 NewCharacter(包乱序、或者对象刚进视野):名字要补上
+// 按角色名认人:切区后对象 ID 换了,同一个人还是一行;新区里别人拿到我旧的 ID,不能记到我头上
+// (2026-12-07 实况:「全部」里自己出现三行,还有火焰法杖的技能记到了自己名下)
+func TestMeter_切区按名字合并_ID复用不串人(t *testing.T) {
+	m := NewMeter()
+	m.Joined(10, "我")
+	m.SawMob(500, 0)
+	m.Health(sec(0), 500, 10, 1, -100, 1, 0)
+	m.Joined(20, "我") // 切区,我变成 20
+	m.SawCharacter(10, "火法", "")
+	m.SawMob(600, 0)
+	m.Health(sec(20), 600, 20, 1, -50, 1, 0)  // 我
+	m.Health(sec(21), 600, 10, 2, -999, 2, 0) // 火法拿到了我旧的 ID
+	all, _ := m.Snapshot(SegOverall, ModeDamage, ScopePlayers, noName)
+	if len(all.Rows) != 2 || all.Rows[0].Name != "火法" || all.Rows[1].Name != "我" || all.Rows[1].Value != 150 {
+		t.Fatalf("%+v", all.Rows)
+	}
+}
+
+// 先挨打后看到 NewCharacter(包乱序、或者对象刚进视野):临时身份下的数并到名字下
 func TestMeter_后认出的名字补上(t *testing.T) {
 	m := NewMeter()
 	m.Joined(1, "我")
-	m.Health(sec(0), 1, 5, 3, -10)
+	m.Health(sec(0), 1, 5, 3, -10, 1, 0)
 	m.SawCharacter(5, "路人", "")
-	s, _ := m.Snapshot(SegCurrent, ModeDamage, false, noName)
-	if len(s.Rows) != 1 || s.Rows[0].Name != "路人" || !s.Rows[0].Player {
+	s, _ := m.Snapshot(SegCurrent, ModeDamage, ScopePlayers, noName)
+	if len(s.Rows) != 1 || s.Rows[0].Name != "路人" || s.Rows[0].Key != "p:路人" {
 		t.Fatalf("%+v", s.Rows)
+	}
+	tk, _ := m.Snapshot(SegCurrent, ModeTaken, ScopeParty, noName)
+	if tk.Rows[0].Targets[0].Name != "路人" {
+		t.Fatalf("被谁打也要跟着改名:%+v", tk.Rows[0].Targets)
 	}
 }
 
@@ -81,9 +110,9 @@ func TestMeter_后认出的名字补上(t *testing.T) {
 // 两边都认不出也要算,显示成「未识别」(2026-12-06 实况:打训练假人,一条都没进统计)
 func TestMeter_中途开认不出的也算(t *testing.T) {
 	m := NewMeter()
-	m.Health(sec(0), 900, 800, 7, -120)
-	s, _ := m.Snapshot(SegCurrent, ModeDamage, true, noName)
-	if len(s.Rows) != 1 || s.Rows[0].ID != 800 || s.Rows[0].Mob || s.Rows[0].Value != 120 || m.SelfKnown() {
+	m.Health(sec(0), 900, 800, 7, -120, 1, 0)
+	s, _ := m.Snapshot(SegCurrent, ModeDamage, ScopeParty, noName)
+	if len(s.Rows) != 1 || s.Rows[0].Name != "未识别 #800" || s.Rows[0].Value != 120 || m.SelfKnown() {
 		t.Fatalf("%+v", s.Rows)
 	}
 	if !strings.Contains(s.Label, "未识别 #900") {
@@ -91,16 +120,28 @@ func TestMeter_中途开认不出的也算(t *testing.T) {
 	}
 }
 
-// 换区:对象 id 作废,旧区的 5 号不能把名字带到新区
-func TestMeter_换区清掉认识的人(t *testing.T) {
+// 队伍事件:入队名单、有人进、有人走(只给 GUID)、解散
+func TestDecode_队伍(t *testing.T) {
 	m := NewMeter()
-	m.Joined(1, "我")
-	m.SawCharacter(5, "旧区的人", "")
-	m.Joined(1, "我")
-	m.Health(sec(0), 5, 1, 3, -10)
-	s, _ := m.Snapshot(SegCurrent, ModeTaken, false, noName)
-	if len(s.Rows) != 1 || s.Rows[0].Name != "" || s.Rows[0].Player {
-		t.Fatalf("%+v", s.Rows)
+	d := &decoder{m: m, now: t0}
+	g := func(b byte) []byte { x := make([]byte, 16); x[0] = b; return x }
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evPartyJoined), 8: []any{g(1), g(2)}, 9: []string{"我", "甲"}})
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evPartyPlayerIn), 1: g(3), 2: "乙"})
+	if m.PartySize() != 3 {
+		t.Fatalf("队伍 %d", m.PartySize())
+	}
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evPartyPlayerOut), 1: g(2)})
+	if m.PartySize() != 2 || m.party["甲"] {
+		t.Fatalf("甲走了:%v", m.party)
+	}
+	// 形状不对(名字和 GUID 数不一样)不认
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evPartyJoined), 8: []any{g(1)}, 9: []string{"x", "y"}})
+	if m.PartySize() != 2 {
+		t.Fatal("形状不对的入队事件不该认")
+	}
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evPartyDisband)})
+	if m.PartySize() != 0 {
+		t.Fatal("解散")
 	}
 }
 
@@ -115,7 +156,7 @@ func TestDecode_HealthUpdates数组和进图(t *testing.T) {
 		4: []byte{2, 2}, 5: []byte{1, 2}, 6: []int32{671057, 671057}, 7: []int16{-1, 2865}})
 	d.onEvent(1, map[byte]any{paramEventCode: int16(evHealthUpdate), 0: int64(671057), 1: int32(47199567),
 		2: float32(-170), 3: float32(1212), 4: byte(2), 5: byte(5), 6: int64(674119), 7: int16(2863)})
-	s, _ := m.Snapshot(SegCurrent, ModeDamage, true, noName)
+	s, _ := m.Snapshot(SegCurrent, ModeDamage, ScopePlayers, noName)
 	if len(s.Rows) != 2 || s.Rows[0].Name != "MrSinloo" || s.Rows[0].Value != 170 ||
 		s.Rows[1].Name != "Starkkkk" || !s.Rows[1].Self || s.Rows[1].Value != 89 || len(s.Rows[1].Spells) != 2 {
 		t.Fatalf("%+v", s.Rows)
@@ -180,8 +221,8 @@ func TestLocalCapture_回放真实决斗(t *testing.T) {
 	if _, err := capture.ReadFile(context.Background(), localCapture, 0, h, func(at time.Time) { d.now = at }); err != nil {
 		t.Fatal(err)
 	}
-	_, fights := m.Snapshot(SegOverall, ModeDamage, true, noName)
-	all, _ := m.Snapshot(SegOverall, ModeDamage, true, noName)
+	_, fights := m.Snapshot(SegOverall, ModeDamage, ScopePlayers, noName)
+	all, _ := m.Snapshot(SegOverall, ModeDamage, ScopePlayers, noName)
 	if m.Events() != 370 || len(fights) != 4 || all.Total != 12969 || all.Rows[0].Name != "Crrit" || all.Rows[0].Value != 3420 {
 		t.Fatalf("事件 %d、%d 场、合计 %v、第一 %+v", m.Events(), len(fights), all.Total, all.Rows[0])
 	}

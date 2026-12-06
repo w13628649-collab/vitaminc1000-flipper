@@ -42,7 +42,7 @@ func (e *engine) handleState(w http.ResponseWriter, r *http.Request) {
 	seg := SegCurrent
 	if v := q.Get("seg"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < SegCurrent || n > 1_000_000 {
+		if err != nil || n < SegBoss || n > 1_000_000 {
 			http.Error(w, "seg 不对", http.StatusBadRequest)
 			return
 		}
@@ -57,8 +57,16 @@ func (e *engine) handleState(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "mode 只能是 damage / heal / taken", http.StatusBadRequest)
 		return
 	}
-	playersOnly := q.Get("players") != "0"
-	segment, fights := e.meter.Snapshot(seg, mode, playersOnly, spellName)
+	scope := q.Get("scope")
+	switch scope {
+	case "":
+		scope = ScopeParty
+	case ScopeParty, ScopePlayers, ScopeAll:
+	default:
+		http.Error(w, "scope 只能是 party / players / all", http.StatusBadRequest)
+		return
+	}
+	segment, fights := e.meter.Snapshot(seg, mode, scope, spellName)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(stateResp{Status: e.status(), Segment: segment, Fights: fights})

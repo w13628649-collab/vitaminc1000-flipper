@@ -13,17 +13,29 @@ import (
 //	                      k4 效果类型 · k5 效果来源 · k6 来源对象 · k7 技能编号(-1 = 普攻)
 //	事件 7 HealthUpdates  同上,k0 是一个目标,k1~k7 是数组(一包里同一个目标挨的好几下)
 //	事件 29 NewCharacter  k0 对象 · k1 名字 · k8 公会
-//	事件 123 NewMob       k0 对象
+//	事件 123 NewMob       k0 对象 · k1 怪物编号(减 16 是 mobs 里的下标,见 gamedata.go)
 //	操作 2 Join 的响应    k0 自己的对象 · k2 角色名
+//
+// 队伍事件的码取自 1.32.030 的码表,1.32.040 上还没在录包里见过,所以除了认码还按字段形状核一遍
+// (同 StatisticsAnalysis 的 PartyJoinedEvent 等):
+//
+//	230 PartyJoined        k8 队员 GUID 数组 · k9 队员名数组(两者等长)
+//	232 PartyPlayerJoined  k1 GUID · k2 名字
+//	234 PartyPlayerLeft    k1 GUID(没有名字,靠前两个事件记下的 GUID → 名字)
+//	231 PartyDisbanded
 //
 // 事件的真码在 params[252],操作的在 params[253](Protocol18)。码随游戏升版可能变,
 // 变了这里就一条都对不上,状态栏的「伤害事件」会一直是 0
 const (
-	evHealthUpdate  = 6
-	evHealthUpdates = 7
-	evNewCharacter  = 29
-	evNewMob        = 123
-	opJoin          = 2
+	evHealthUpdate   = 6
+	evHealthUpdates  = 7
+	evNewCharacter   = 29
+	evNewMob         = 123
+	evPartyJoined    = 230
+	evPartyDisband   = 231
+	evPartyPlayerIn  = 232
+	evPartyPlayerOut = 234
+	opJoin           = 2
 
 	paramEventCode = 252
 	paramOpCode    = 253
@@ -32,8 +44,9 @@ const (
 // decoder 把一个 Photon 解析器的回调接到 Meter 上。now 是当前这个包的抓包时刻,
 // 由喂包的那一个 goroutine 在每个包之前设好(回放时就是包上的时间)
 type decoder struct {
-	m   *Meter
-	now time.Time
+	m     *Meter
+	now   time.Time
+	guids map[string]string // 队员 GUID → 名字(PartyPlayerLeft 只给 GUID)
 }
 
 func (d *decoder) parser() *photon.PhotonParser {
@@ -64,11 +77,13 @@ func (d *decoder) onEvent(_ byte, params map[byte]any) {
 		delta, ok2 := fnum(params[2])
 		causer, _ := num(params[6])
 		spell, ok3 := num(params[7])
+		et, _ := num(params[4])
+		eo, _ := num(params[5])
 		if ok1 && ok2 {
 			if !ok3 {
 				spell = -1
 			}
-			d.m.Health(d.now, target, causer, int(spell), delta)
+			d.m.Health(d.now, target, causer, int(spell), delta, uint8(et), uint8(eo))
 		}
 	case evHealthUpdates:
 		target, ok := num(params[0])
@@ -76,17 +91,18 @@ func (d *decoder) onEvent(_ byte, params map[byte]any) {
 			return
 		}
 		deltas := fnums(params[2])
+		types, origins := nums(params[4]), nums(params[5])
 		causers := nums(params[6])
 		spells := nums(params[7])
+		at := func(xs []int64, i int, def int64) int64 {
+			if i < len(xs) {
+				return xs[i]
+			}
+			return def
+		}
 		for i, delta := range deltas {
-			var causer, spell int64 = 0, -1
-			if i < len(causers) {
-				causer = causers[i]
-			}
-			if i < len(spells) {
-				spell = spells[i]
-			}
-			d.m.Health(d.now, target, causer, int(spell), delta)
+			d.m.Health(d.now, target, at(causers, i, 0), int(at(spells, i, -1)), delta,
+				uint8(at(types, i, 0)), uint8(at(origins, i, 9)))
 		}
 	case evNewCharacter:
 		id, ok := num(params[0])
@@ -97,9 +113,79 @@ func (d *decoder) onEvent(_ byte, params map[byte]any) {
 		}
 	case evNewMob:
 		if id, ok := num(params[0]); ok {
-			d.m.SawMob(id)
+			idx, _ := num(params[1])
+			d.m.SawMob(id, int(idx))
+		}
+	case evPartyJoined:
+		d.partyJoined(params)
+	case evPartyPlayerIn:
+		guid, name := guidKey(params[1]), str(params[2])
+		if name != "" {
+			d.rememberGUID(guid, name)
+			d.m.PartyAdd(name)
+		}
+	case evPartyPlayerOut:
+		if name := d.guids[guidKey(params[1])]; name != "" {
+			d.m.PartyRemove(name)
+		}
+	case evPartyDisband:
+		d.m.PartySet(nil)
+	}
+}
+
+// partyJoined:k8 是 GUID 数组、k9 是名字数组,对不上形状就不认(码漂了宁可不认,也别把
+// 别的事件当成入队)
+func (d *decoder) partyJoined(params map[byte]any) {
+	names, ok := params[9].([]string)
+	if !ok || len(names) == 0 {
+		return
+	}
+	guids := guidList(params[8])
+	if len(guids) != len(names) {
+		return
+	}
+	for i, n := range names {
+		d.rememberGUID(guids[i], n)
+	}
+	d.m.PartySet(names)
+}
+
+func (d *decoder) rememberGUID(guid, name string) {
+	if guid == "" {
+		return
+	}
+	if d.guids == nil {
+		d.guids = map[string]string{}
+	}
+	d.guids[guid] = name
+}
+
+func str(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// guidKey 把 16 字节的 GUID 变成 map 的键;不是 16 字节的返回空
+func guidKey(v any) string {
+	if b, ok := v.([]byte); ok && len(b) == 16 {
+		return string(b)
+	}
+	return ""
+}
+
+func guidList(v any) []string {
+	var out []string
+	switch x := v.(type) {
+	case [][]byte:
+		for _, b := range x {
+			out = append(out, guidKey(b))
+		}
+	case []any:
+		for _, b := range x {
+			out = append(out, guidKey(b))
 		}
 	}
+	return out
 }
 
 // ── Photon 值的类型宽度不固定(按数值大小选 byte / int16 / int32 / int64),统一转 ──
