@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Albion 伤害统计</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <select id="seg" title="哪一场"></select>
+  <nav id="modes">
+    <button data-mode="damage" class="on">伤害</button>
+    <button data-mode="heal">治疗</button>
+    <button data-mode="taken">承伤</button>
+  </nav>
+  <label class="chk" title="不勾的话,怪造成的伤害也列出来"><input type="checkbox" id="players" checked> 只看玩家</label>
+  <button id="reset" title="清掉所有战斗记录">重置</button>
+</header>
+<div id="summary"></div>
+<main id="rows"></main>
+<footer>
+  <div id="hints"></div>
+  <details id="diag">
+    <summary id="stat">正在启动…</summary>
+    <div id="devs"></div>
+  </details>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
