@@ -19,7 +19,11 @@ import (
 // 自己名下(2026-12-07 实况:火焰法杖的技能出现在 VitaminC1000 名下)。怪和认不出的对象没有
 // 名字,按「第几个区 + 对象 ID」记,不跨区合并。
 
-// fightIdle 是多久没有新的伤害 / 治疗就算这场打完了,下一下算新的一场
+// fightIdle 是自己和队友多久没打出、也没受到伤害就算这场打完了,下一下算新的一场。
+//
+// 分场只看自己和队友(同魔兽世界 Recount:队伍成员是来源或目标才进入战斗、全队脱战才结束)。
+// 以前按视野里所有人的伤害算,附近别人一直在打,自己这场就一直不结束,「当前」一直累加
+// (2026-12-07 用户反馈)
 const fightIdle = 8 * time.Second
 
 // maxFights 是保留最近几场
@@ -274,6 +278,11 @@ func (m *Meter) PartySize() int {
 	return len(m.party)
 }
 
+// ours:是自己或队友。还没认出自己时(没抓到进图),认不出的那些可能就是自己,也算
+func (m *Meter) ours(a Actor) bool {
+	return a.Self || (a.Player && m.party[a.Name]) || (m.selfName == "" && !a.Player && !a.Mob)
+}
+
 func (m *Meter) lookup(id int64) Actor {
 	if a, ok := m.ents[id]; ok {
 		return a
@@ -300,18 +309,28 @@ func (m *Meter) Health(at time.Time, target, causer int64, spell int, delta floa
 		m.overall = newFight(0, at)
 		m.overall.overall = true
 	}
-	if m.cur == nil || at.Sub(m.cur.End) > fightIdle {
+	ours := m.ours(src) || m.ours(dst)
+	open := m.cur != nil && at.Sub(m.cur.End) <= fightIdle
+	targets := []*Fight{m.overall}
+	switch {
+	case ours && !open:
 		m.nextID++
 		m.cur = newFight(m.nextID, at)
 		m.fights = append(m.fights, m.cur)
 		if len(m.fights) > maxFights {
 			m.fights = m.fights[len(m.fights)-maxFights:]
 		}
-	} else if at.After(m.cur.End) {
-		m.overall.active += at.Sub(m.cur.End).Seconds()
+		targets = append(targets, m.cur)
+	case ours:
+		if at.After(m.cur.End) {
+			m.overall.active += at.Sub(m.cur.End).Seconds()
+		}
+		targets = append(targets, m.cur)
+	case open:
+		targets = append(targets, m.cur) // 别人的伤害记进正在打的这场,但不续它的命
 	}
-	for _, f := range []*Fight{m.cur, m.overall} {
-		if at.After(f.End) {
+	for _, f := range targets {
+		if ours && at.After(f.End) {
 			f.End = at
 		}
 		if f.Boss == "" && !f.overall {
@@ -472,7 +491,7 @@ func (m *Meter) Snapshot(seg int, mode, scope string, spellName func(int) string
 		return key
 	}
 	for _, s := range f.Actors {
-		party := s.Self || (s.Player && m.party[s.Name])
+		party := m.ours(s.Actor) && (s.Self || s.Player)
 		switch scope {
 		case ScopeAll:
 		case ScopePlayers:

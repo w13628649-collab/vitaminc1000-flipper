@@ -8,6 +8,11 @@ const state = { seg: -1, mode: "damage", scope: "party", open: new Map(), data: 
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem("dps.prefs") || "{}") || {}; } catch (e) { saved = {}; }
 if (["party", "players", "all"].includes(saved.scope)) state.scope = saved.scope;
+// 地址栏参数优先(调试、截图用):?scope=players&mode=heal
+const qp = new URLSearchParams(location.search);
+if (["party", "players", "all"].includes(qp.get("scope"))) state.scope = qp.get("scope");
+if (["damage", "heal", "taken"].includes(qp.get("mode"))) state.mode = qp.get("mode");
+if (/^-?\d+$/.test(qp.get("seg") || "")) state.seg = Number(qp.get("seg"));
 function savePrefs() {
   try { localStorage.setItem("dps.prefs", JSON.stringify({ scope: state.scope, topn: $("topn").value })); } catch (e) { /* 不记 */ }
 }
@@ -57,17 +62,20 @@ function render() {
   const d = state.data;
   renderSegments(d.fights);
   const s = d.segment;
+  // 标题栏中间的摘要:Boss 战带 Boss 名;其余只给时长、合计、每秒(场名在悬停里)
   const sum = $("summary");
   sum.replaceChildren();
   if (s.rows.length) {
-    sum.append(el("b", null, (s.boss ? "【Boss】" : "") + s.label), ` · ${fmtSec(s.seconds)} · 合计 `,
-      el("b", null, fmt(s.total)), ` · ${fmt(s.total / Math.max(1, s.seconds))}/秒`);
+    if (s.boss) sum.append(el("b", null, bossName(s) + " "));
+    sum.append(`${fmtSec(s.seconds)} · `, el("b", null, fmt(s.total)), ` · ${fmt(s.total / Math.max(1, s.seconds))}/秒`);
+    sum.title = s.label;
   } else {
-    sum.textContent = d.fights.length ? "这一段里没有数(换个范围看看)" : "还没打过:开打之后这里自动出现";
+    sum.textContent = d.fights.length ? "这段没有数" : "等待战斗";
+    sum.title = d.fights.length ? "这一段里没有数,换个范围看看" : "开打之后这里自动出现";
   }
   const rows = $("rows");
   rows.replaceChildren();
-  if (!s.rows.length) rows.append(el("div", "empty", "等待战斗…"));
+  if (!s.rows.length) rows.append(el("div", "empty", d.fights.length ? "这一段里没有数(范围换成「玩家」看看)" : "等待战斗…"));
   const top = s.rows.length ? s.rows[0].value : 1;
   s.rows.forEach((r, i) => {
     const row = el("div", "row" + (r.self ? " self" : ""));
@@ -117,9 +125,12 @@ function renderDetail(r) {
   return box;
 }
 
+// 场名是「开始时刻 · 名字」,Boss 战的名字就是 Boss
+const bossName = s => s.label.replace(/^[^·]*·\s*/, "");
+
 function renderSegments(fights) {
   const sel = $("seg");
-  const want = [["-1", "当前这场"], ["-2", "最近一场 Boss 战"], ["0", "全部(本次运行)"],
+  const want = [["-1", "当前"], ["-2", "Boss 战"], ["0", "全部"],
     ...fights.map(f => [String(f.id), (f.boss ? "【Boss】" : "") + f.label])];
   const key = want.map(w => w.join("\u0001")).join("\u0002");
   if (sel.dataset.key !== key) {
@@ -148,14 +159,19 @@ function renderStatus(st) {
   }), el("div", null, "游戏数据:" + st.spells + (st.game_ports && st.game_ports.length ? " · 游戏端口 " + st.game_ports.join(",") : "")));
 }
 
-// ── 战报:排成一行(游戏聊天框只收一行),复制到剪贴板,自己到队伍 / 公会 / 说话频道 Ctrl+V ──
+// ── 战报:复制到剪贴板,自己到队伍 / 公会 / 说话频道 Ctrl+V。
+// Boss 战第一行是 Boss 名和战斗时长;打小怪不报怪名。下面每人一行:总量、每秒、占比
 function reportText() {
   const s = state.data && state.data.segment;
   if (!s || !s.rows.length) return "";
   const n = Number($("topn").value) || 5;
-  const head = `[${MODE_WORD[state.mode]}] ${(s.boss ? "Boss " : "") + s.label} ${fmtSec(s.seconds)} 合计${fmt(s.total)}`;
-  const body = s.rows.slice(0, n).map((r, i) => `${i + 1}.${r.name} ${fmt(r.value)}(${fmt(r.per_sec)}/秒,${(r.pct * 100).toFixed(0)}%)`);
-  return [head, ...body].join(" | ");
+  const lines = [];
+  const word = state.mode === "damage" ? "" : MODE_WORD[state.mode] + " ";
+  if (s.boss) lines.push(`${bossName(s)} ${word}${fmtSec(s.seconds)}`);
+  else if (word) lines.push(`${word}${fmtSec(s.seconds)}`);
+  s.rows.slice(0, n).forEach((r, i) =>
+    lines.push(`${i + 1}. ${r.name} ${fmt(r.value)} ${fmt(r.per_sec)}/秒 ${(r.pct * 100).toFixed(1)}%`));
+  return lines.join("\r\n");
 }
 async function copy(text) {
   try {
@@ -193,7 +209,14 @@ $("bar").addEventListener("mousedown", e => {
 });
 $("min").onclick = () => hasWin && window.winMinimize();
 $("close").onclick = () => hasWin && window.winClose();
-$("gear").onclick = () => { $("settings").hidden = !$("settings").hidden; };
+// 浮层:点按钮开关,点别处收起
+function togglePop(id) {
+  for (const p of document.querySelectorAll(".pop")) p.hidden = p.id === id ? !p.hidden : true;
+}
+$("gear").onclick = () => togglePop("settings");
+document.addEventListener("mousedown", e => {
+  if (!e.target.closest(".pop, #gear, #reset")) for (const p of document.querySelectorAll(".pop")) p.hidden = true;
+});
 async function loadWinPrefs() {
   if (!hasWin) {
     for (const id of ["opacity", "topmost"]) $(id).closest("label").hidden = true;
@@ -213,18 +236,16 @@ $("scope").value = state.scope;
 $("scope").onchange = e => { state.scope = e.target.value; savePrefs(); refresh(); };
 if (["3", "5", "10"].includes(String(saved.topn))) $("topn").value = String(saved.topn);
 $("topn").onchange = savePrefs;
-$("modes").onclick = e => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  state.mode = b.dataset.mode;
-  for (const x of $("modes").children) x.classList.toggle("on", x === b);
-  state.open.clear();
-  refresh();
-};
-$("reset").onclick = async () => {
-  if (!confirm("清掉所有战斗记录?")) return;
+$("mode").value = state.mode;
+$("mode").onchange = e => { state.mode = e.target.value; state.open.clear(); refresh(); };
+// 重置:窗口里自己画的确认框(系统 confirm 弹窗和界面不搭,还会超出小窗口)
+$("reset").onclick = () => togglePop("confirm");
+$("reset-no").onclick = () => { $("confirm").hidden = true; };
+$("reset-yes").onclick = async () => {
+  $("confirm").hidden = true;
   await fetch("/api/reset", { method: "POST" });
   state.seg = -1;
+  state.open.clear();
   refresh();
 };
 loadWinPrefs();

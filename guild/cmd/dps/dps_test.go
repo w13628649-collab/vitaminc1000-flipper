@@ -72,6 +72,29 @@ func TestMeter_分场_伤害治疗_每秒_只看自己和队伍(t *testing.T) {
 	}
 }
 
+// 「当前」只按自己和队友分场:附近别人一直在打,不能让我这场一直不结束、伤害一直累加
+// (2026-12-07 用户反馈:重新进入战斗后应该重新统计)
+func TestMeter_别人打架不续我的这场(t *testing.T) {
+	m := NewMeter()
+	m.Joined(1, "我")
+	m.SawCharacter(3, "路人", "")
+	m.SawMob(100, 0)
+	m.SawMob(200, 0)
+	m.Health(sec(0), 100, 1, 7, -300, 1, 2)
+	for _, x := range []float64{4, 8, 12, 16, 20} {
+		m.Health(sec(x), 200, 3, 9, -50, 1, 2) // 路人一直在打别的怪
+	}
+	m.Health(sec(20), 100, 1, 7, -40, 1, 2) // 我 20 秒后又开打
+	s, fights := m.Snapshot(SegCurrent, ModeDamage, ScopeParty, noName)
+	if len(fights) != 2 || s.Total != 40 || s.Seconds != 1 {
+		t.Fatalf("应该是新的一场、只有这一下 40:%d 场 %+v", len(fights), s)
+	}
+	first, _ := m.Snapshot(1, ModeDamage, ScopePlayers, noName)
+	if first.Seconds != 1 || first.Total != 400 {
+		t.Fatalf("第一场只有我那一下(0 秒,按 1 秒算),路人在它开着时那两下记进来:%+v", first)
+	}
+}
+
 // 按角色名认人:切区后对象 ID 换了,同一个人还是一行;新区里别人拿到我旧的 ID,不能记到我头上
 // (2026-12-07 实况:「全部」里自己出现三行,还有火焰法杖的技能记到了自己名下)
 func TestMeter_切区按名字合并_ID复用不串人(t *testing.T) {
@@ -208,7 +231,7 @@ func TestGuard_只接受本机同源(t *testing.T) {
 }
 
 // 真实录包(1.32.040,Martlock 传送门城里别人的决斗)走完整条链。录包开始前就在场、认不出身份的
-// 也算(中途开的情形),所以比只算已知玩家多。录包不进仓库,不在就跳过
+// 也算(中途开的情形)。录包里自己没打架:别人的决斗只进「全部」,不单独开场。录包不进仓库,不在就跳过
 const localCapture = "../../internal/protocol/testdata/local/market-1.32.040.pcap"
 
 func TestLocalCapture_回放真实决斗(t *testing.T) {
@@ -223,7 +246,7 @@ func TestLocalCapture_回放真实决斗(t *testing.T) {
 	}
 	_, fights := m.Snapshot(SegOverall, ModeDamage, ScopePlayers, noName)
 	all, _ := m.Snapshot(SegOverall, ModeDamage, ScopePlayers, noName)
-	if m.Events() != 370 || len(fights) != 4 || all.Total != 12969 || all.Rows[0].Name != "Crrit" || all.Rows[0].Value != 3420 {
+	if m.Events() != 370 || len(fights) != 0 || all.Total != 12969 || all.Rows[0].Name != "Crrit" || all.Rows[0].Value != 3420 {
 		t.Fatalf("事件 %d、%d 场、合计 %v、第一 %+v", m.Events(), len(fights), all.Total, all.Rows[0])
 	}
 }

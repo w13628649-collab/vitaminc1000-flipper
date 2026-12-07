@@ -7,34 +7,36 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
+<!-- 一行标题栏(参照 Details):哪一场 · 口径 · 范围 · 摘要 · 按钮。按住空白处拖动窗口 -->
 <header id="bar" title="按住拖动窗口">
-  <select id="seg" title="哪一场"></select>
-  <span class="grow"></span>
-  <button id="report" class="ico" title="复制战报到剪贴板,到游戏聊天框 Ctrl+V 发出去">报告</button>
-  <button id="reset" class="ico" title="清掉所有战斗记录">重置</button>
+  <select id="seg" class="pick" title="哪一场"></select>
+  <select id="mode" class="pick" title="统计口径">
+    <option value="damage">伤害</option>
+    <option value="heal">治疗</option>
+    <option value="taken">承伤</option>
+  </select>
+  <select id="scope" class="pick" title="列哪些人">
+    <option value="party">队伍</option>
+    <option value="players">玩家</option>
+    <option value="all">含怪</option>
+  </select>
+  <span id="summary"></span>
+  <button id="report" class="ico" title="复制战报到剪贴板,到游戏聊天框 Ctrl+V 发出去">报</button>
+  <button id="reset" class="ico" title="清掉所有战斗记录">↺</button>
   <button id="gear" class="ico" title="设置">⚙</button>
   <button id="min" class="ico win" title="最小化">–</button>
   <button id="close" class="ico win" title="关闭">✕</button>
 </header>
-<div id="tools">
-  <nav id="modes">
-    <button data-mode="damage" class="on">伤害</button>
-    <button data-mode="heal">治疗</button>
-    <button data-mode="taken">承伤</button>
-  </nav>
-  <select id="scope" title="列哪些人">
-    <option value="party">自己和队伍</option>
-    <option value="players">所有玩家</option>
-    <option value="all">玩家和怪</option>
-  </select>
-</div>
-<div id="settings" hidden>
+<div id="settings" class="pop" hidden>
   <label>透明度 <input type="range" id="opacity" min="30" max="100" step="5"> <span id="opv"></span></label>
   <label class="chk"><input type="checkbox" id="topmost"> 置顶(盖在游戏画面上)</label>
   <p class="warn">置顶的窗口盖在游戏画面上,属于 SBI 公开规定里明确禁止的「游戏画面上额外显示信息」一类,开不开你自己决定。</p>
   <label>战报列前 <select id="topn"><option>3</option><option selected>5</option><option>10</option></select> 名</label>
 </div>
-<div id="summary"></div>
+<div id="confirm" class="pop" hidden>
+  <p>清掉所有战斗记录?</p>
+  <div class="btns"><button id="reset-yes" class="danger">清掉</button><button id="reset-no">取消</button></div>
+</div>
 <main id="rows"></main>
 <div id="toast" hidden></div>
 <footer>
