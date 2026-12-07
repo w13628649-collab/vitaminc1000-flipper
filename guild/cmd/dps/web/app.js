@@ -14,7 +14,7 @@ if (["party", "players", "all"].includes(qp.get("scope"))) state.scope = qp.get(
 if (["damage", "heal", "taken"].includes(qp.get("mode"))) state.mode = qp.get("mode");
 if (/^-?\d+$/.test(qp.get("seg") || "")) state.seg = Number(qp.get("seg"));
 function savePrefs() {
-  try { localStorage.setItem("dps.prefs", JSON.stringify({ scope: state.scope, topn: $("topn").value, rptmode: $("rptmode").value })); } catch (e) { /* 不记 */ }
+  try { localStorage.setItem("dps.prefs", JSON.stringify({ scope: state.scope, topn: $("topn").value, rptmode2: $("rptmode").value })); } catch (e) { /* 不记 */ }
 }
 
 function el(tag, cls, text) {
@@ -197,14 +197,19 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, 2500);
 }
-// 游戏聊天框只收一行,粘贴进去的换行会被吞掉(2026-12-07 实测)。所以默认逐行:点一次「报」
-// 复制下一行,发出去再点。一分钟没点、或者换了场 / 口径 / 范围,从第一行重新开始
+// 三种复制法:
+//   multi 多行(默认):一次复制整份,行间用单独的 LF。游戏聊天能发多行消息(2026-12-07 用户截图里
+//         有人发了),但 Windows 的 CRLF 粘进去换行被吞了,改用 LF
+//   line  逐行:点一次「报」复制下一行,发出去再点。一分钟没点、或者换了场 / 口径 / 范围从头开始
+//   one   整段一行,用 | 隔开
 const rep = { lines: [], next: 0, at: 0, key: "" };
 $("report").onclick = async () => {
-  if ($("rptmode").value === "one") {
+  const mode = $("rptmode").value;
+  if (mode === "multi" || mode === "one") {
     const lines = reportText();
     if (!lines.length) return toast("这一段还没有数");
-    return toast(await copy(lines.join(" | ")) ? "已复制整段:到游戏聊天框 Ctrl+V" : "复制失败");
+    const text = mode === "multi" ? lines.join(String.fromCharCode(10)) : lines.join(" | ");
+    return toast(await copy(text) ? "已复制战报:到游戏聊天框选好频道,Ctrl+V 发出去" : "复制失败");
   }
   const key = [state.seg, state.mode, state.scope].join("|");
   if (!rep.lines.length || rep.next >= rep.lines.length || Date.now() - rep.at > 60000 || rep.key !== key) {
@@ -256,7 +261,7 @@ $("scope").value = state.scope;
 $("scope").onchange = e => { state.scope = e.target.value; savePrefs(); refresh(); };
 if (["3", "5", "10"].includes(String(saved.topn))) $("topn").value = String(saved.topn);
 $("topn").onchange = savePrefs;
-if (["line", "one"].includes(saved.rptmode)) $("rptmode").value = saved.rptmode;
+if (["multi", "line", "one"].includes(saved.rptmode2)) $("rptmode").value = saved.rptmode2;
 $("rptmode").onchange = savePrefs;
 $("mode").value = state.mode;
 $("mode").onchange = e => { state.mode = e.target.value; state.open.clear(); refresh(); };
