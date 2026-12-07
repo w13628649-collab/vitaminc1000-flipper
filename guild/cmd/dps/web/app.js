@@ -14,7 +14,7 @@ if (["party", "players", "all"].includes(qp.get("scope"))) state.scope = qp.get(
 if (["damage", "heal", "taken"].includes(qp.get("mode"))) state.mode = qp.get("mode");
 if (/^-?\d+$/.test(qp.get("seg") || "")) state.seg = Number(qp.get("seg"));
 function savePrefs() {
-  try { localStorage.setItem("dps.prefs", JSON.stringify({ scope: state.scope, topn: $("topn").value })); } catch (e) { /* 不记 */ }
+  try { localStorage.setItem("dps.prefs", JSON.stringify({ scope: state.scope, topn: $("topn").value, rptmode: $("rptmode").value })); } catch (e) { /* 不记 */ }
 }
 
 function el(tag, cls, text) {
@@ -75,6 +75,8 @@ function render() {
   }
   const rows = $("rows");
   rows.replaceChildren();
+  // 认不出自己(程序是游戏中途开的,没抓到进区):放在列表最上面,不让人到底部找
+  if (!d.status.self_known && d.status.game_running) rows.append(el("div", "notice", "切一次区(进出城门或传送),就能认出你和队友的名字"));
   if (!s.rows.length) rows.append(el("div", "empty", d.fights.length ? "这一段里没有数(范围换成「玩家」看看)" : "等待战斗…"));
   const top = s.rows.length ? s.rows[0].value : 1;
   s.rows.forEach((r, i) => {
@@ -171,7 +173,7 @@ function reportText() {
   else if (word) lines.push(`${word}${fmtSec(s.seconds)}`);
   s.rows.slice(0, n).forEach((r, i) =>
     lines.push(`${i + 1}. ${r.name} ${fmt(r.value)} ${fmt(r.per_sec)}/秒 ${(r.pct * 100).toFixed(1)}%`));
-  return lines.join("\r\n");
+  return lines;
 }
 async function copy(text) {
   try {
@@ -195,10 +197,28 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, 2500);
 }
+// 游戏聊天框只收一行,粘贴进去的换行会被吞掉(2026-12-07 实测)。所以默认逐行:点一次「报」
+// 复制下一行,发出去再点。一分钟没点、或者换了场 / 口径 / 范围,从第一行重新开始
+const rep = { lines: [], next: 0, at: 0, key: "" };
 $("report").onclick = async () => {
-  const text = reportText();
-  if (!text) return toast("这一段还没有数");
-  toast(await copy(text) ? "已复制:到游戏聊天框选好频道,Ctrl+V 发出去" : "复制失败");
+  if ($("rptmode").value === "one") {
+    const lines = reportText();
+    if (!lines.length) return toast("这一段还没有数");
+    return toast(await copy(lines.join(" | ")) ? "已复制整段:到游戏聊天框 Ctrl+V" : "复制失败");
+  }
+  const key = [state.seg, state.mode, state.scope].join("|");
+  if (!rep.lines.length || rep.next >= rep.lines.length || Date.now() - rep.at > 60000 || rep.key !== key) {
+    rep.lines = reportText();
+    rep.next = 0;
+    rep.key = key;
+  }
+  if (!rep.lines.length) return toast("这一段还没有数");
+  const i = rep.next++;
+  rep.at = Date.now();
+  const ok = await copy(rep.lines[i]);
+  toast(!ok ? "复制失败" : i + 1 < rep.lines.length
+    ? `已复制第 ${i + 1}/${rep.lines.length} 行:Ctrl+V 发出去,再点「报」复制下一行`
+    : `已复制最后一行(${rep.lines.length}/${rep.lines.length})`);
 };
 
 // ── 窗口:拖动、最小化、关闭、透明度、置顶(只在程序窗口里有) ──
@@ -236,6 +256,8 @@ $("scope").value = state.scope;
 $("scope").onchange = e => { state.scope = e.target.value; savePrefs(); refresh(); };
 if (["3", "5", "10"].includes(String(saved.topn))) $("topn").value = String(saved.topn);
 $("topn").onchange = savePrefs;
+if (["line", "one"].includes(saved.rptmode)) $("rptmode").value = saved.rptmode;
+$("rptmode").onchange = savePrefs;
 $("mode").value = state.mode;
 $("mode").onchange = e => { state.mode = e.target.value; state.open.clear(); refresh(); };
 // 重置:窗口里自己画的确认框(系统 confirm 弹窗和界面不搭,还会超出小窗口)
