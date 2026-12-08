@@ -227,3 +227,25 @@ func configDir() string {
 	}
 	return filepath.Join(dir, "AlbionDPS")
 }
+
+// relaunchElevated:不是管理员时,用 runas 重新启动自己(弹 UAC),成功发起就返回 true,
+// 当前这个进程该退出了。已经是管理员、或者用户在 UAC 里点了「否」,返回 false 照常跑。
+// 参数原样带上,不经 shell 拼命令
+func relaunchElevated() bool {
+	if windows.GetCurrentProcessToken().IsElevated() {
+		return false
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	args := ""
+	for _, a := range os.Args[1:] {
+		args += windows.EscapeArg(a) + " "
+	}
+	verb, _ := windows.UTF16PtrFromString("runas")
+	file, _ := windows.UTF16PtrFromString(exe)
+	params, _ := windows.UTF16PtrFromString(args)
+	dir, _ := windows.UTF16PtrFromString(filepath.Dir(exe))
+	return windows.ShellExecute(0, verb, file, params, dir, windows.SW_SHOWNORMAL) == nil
+}

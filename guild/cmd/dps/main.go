@@ -37,7 +37,14 @@ func main() {
 	gameDir := flag.String("game-dir", "", "游戏安装目录(放 Albion-Online.exe 那层);默认从启动器进程找")
 	dumpData := flag.String("dump-gamedata", "", "从游戏目录读技能 / 怪物表,写到这个文件后退出")
 	show := flag.Bool("show", false, "和 -replay 一起用:回放完在窗口里看,不打表")
+	noElevate := flag.Bool("no-elevate", false, "不申请管理员权限(原始套接字那一路就开不了)")
 	flag.Parse()
+
+	// 实时抓包时申请管理员:原始套接字那一路要它,开着 GearUP 之类的加速器时只有这一路抓得到。
+	// 2026-12-08 用户直接双击打开,没提权,切区也一个包都没有。点了「否」就照常以普通权限跑
+	if *replay == "" && *dumpData == "" && !*noElevate && relaunchElevated() {
+		return
+	}
 
 	gd.loadEmbedded()
 	if *dumpData != "" {

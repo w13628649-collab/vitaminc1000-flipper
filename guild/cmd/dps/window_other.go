@@ -22,3 +22,5 @@ func configDir() string {
 	}
 	return filepath.Join(dir, "AlbionDPS")
 }
+
+func relaunchElevated() bool { return false }

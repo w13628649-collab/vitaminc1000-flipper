@@ -1,6 +1,10 @@
 package main
 
 import (
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
 	"time"
 
 	"albion-guild/internal/photon"
@@ -47,6 +51,51 @@ type decoder struct {
 	m     *Meter
 	now   time.Time
 	guids map[string]string // 队员 GUID → 名字(PartyPlayerLeft 只给 GUID)
+	seen  map[int64]bool    // diagnose 记过的事件码
+}
+
+// diagnose 认队伍用。2026-12-08 实况:11 人的队,切区后「队友 0 人」——要么进区不重发队伍名单,
+// 要么 1.32.050 的队伍事件码变了。所以:
+//   - 队伍码段(228~248、504~509)和任何带名字数组的事件,每个码第一次出现时把字段形状写进日志
+//   - 不在 230 上、但形状像入队名单(GUID 数组 + 等长名字数组)的,也当入队名单用
+func (d *decoder) diagnose(code int64, params map[byte]any) {
+	d.logShape("事件", code, params, (code >= 228 && code <= 248) || (code >= 504 && code <= 509))
+	if code != evPartyJoined {
+		if names, _ := params[9].([]string); len(names) > 0 && len(guidList(params[8])) == len(names) {
+			slog.Info("按形状认出入队名单", "code", code, "members", len(names))
+			d.partyJoined(params)
+		}
+	}
+}
+
+// logShape:每个 (种类, 码) 第一次出现时,force 或者带一串名字([]string 两个以上)的,把字段形状写进日志
+func (d *decoder) logShape(kind string, code int64, params map[byte]any, force bool) {
+	key := code
+	if kind != "事件" {
+		key = -code - 1
+	}
+	if d.seen[key] {
+		return
+	}
+	shape := make([]string, 0, len(params))
+	names := false
+	for k, v := range params {
+		s := fmt.Sprintf("k%d:%T", k, v)
+		if ss, ok := v.([]string); ok {
+			s += fmt.Sprintf("(%d)", len(ss))
+			names = names || len(ss) >= 2
+		}
+		shape = append(shape, s)
+	}
+	if !force && !names {
+		return
+	}
+	if d.seen == nil {
+		d.seen = map[int64]bool{}
+	}
+	d.seen[key] = true
+	sort.Strings(shape)
+	slog.Info("队伍诊断:消息形状", "kind", kind, "code", code, "shape", strings.Join(shape, " "))
 }
 
 func (d *decoder) parser() *photon.PhotonParser {
@@ -55,7 +104,11 @@ func (d *decoder) parser() *photon.PhotonParser {
 
 func (d *decoder) onResponse(_ byte, _ int16, _ string, params map[byte]any) {
 	code, ok := num(params[paramOpCode])
-	if !ok || code != opJoin {
+	if !ok {
+		return
+	}
+	d.logShape("响应", code, params, false)
+	if code != opJoin {
 		return
 	}
 	id, ok := num(params[0])
@@ -71,6 +124,7 @@ func (d *decoder) onEvent(_ byte, params map[byte]any) {
 	if !ok {
 		return
 	}
+	d.diagnose(code, params)
 	switch code {
 	case evHealthUpdate:
 		target, ok1 := num(params[0])
