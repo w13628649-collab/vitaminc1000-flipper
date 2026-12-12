@@ -60,6 +60,7 @@ var (
 type actorStat struct {
 	Actor
 	Damage, Heal, Taken, Healed float64
+	Overheal                    float64 // 治疗时目标已经满血(新血量和上次一样):不计入治疗量
 	DmgHits, HealHits           int
 	DmgSpells, HealSpells       map[int]*spellStat
 	DmgTo, HealTo, TakenFrom    map[string]float64
@@ -95,6 +96,7 @@ func (a *actorStat) merge(o *actorStat) {
 	a.Heal += o.Heal
 	a.Taken += o.Taken
 	a.Healed += o.Healed
+	a.Overheal += o.Overheal
 	a.DmgHits += o.DmgHits
 	a.HealHits += o.HealHits
 	for _, p := range []struct{ dst, src *map[int]*spellStat }{{&a.DmgSpells, &o.DmgSpells}, {&a.HealSpells, &o.HealSpells}} {
@@ -187,10 +189,13 @@ type Meter struct {
 	overall  *Fight
 	nextID   int
 	events   int64
+	hp       map[int64]float64 // 这个区里每个对象最后一次的血量(认过量治疗)
+	combat   map[string]bool   // 服务端说正在战斗的自己 / 队友(事件 277)
+	closed   bool              // 服务端说全队都脱战了:cur 到此为止,下一下开新的一场
 }
 
 func NewMeter() *Meter {
-	return &Meter{ents: map[int64]Actor{}, party: map[string]bool{}}
+	return &Meter{ents: map[int64]Actor{}, party: map[string]bool{}, hp: map[int64]float64{}, combat: map[string]bool{}}
 }
 
 func (m *Meter) zoneKey(id int64) string {
@@ -209,7 +214,29 @@ func (m *Meter) Joined(selfID int64, name string) {
 	m.ents = map[int64]Actor{}
 	m.selfName = name
 	m.ents[selfID] = m.playerActor(selfID, name, "")
+	m.hp = map[int64]float64{}
+	m.combat = map[string]bool{}
 	m.cur = nil // 换区就算这场打完了
+}
+
+// CombatState 是服务端推的战斗状态(事件 277):进战 / 脱战。自己和队友全部脱战时,
+// 当前这场立刻结束,再动手就是新的一场——不用等 fightIdle 那 8 秒
+// (做法同 StatisticsAnalysis 的 CombatEventTracker.OnCombatStateUpdate)
+func (m *Meter) CombatState(id int64, in bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.lookup(id)
+	if !m.ours(a) {
+		return
+	}
+	if in {
+		m.combat[a.Key] = true
+		return
+	}
+	delete(m.combat, a.Key)
+	if len(m.combat) == 0 && m.cur != nil {
+		m.closed = true
+	}
 }
 
 // SawCharacter 是视野里出现了一个玩家。先挨打、后认出名字的,临时身份下的数并过来
@@ -271,11 +298,15 @@ func (m *Meter) PartyRemove(name string) {
 	delete(m.party, name)
 }
 
-// PartySize 是队友人数(不含自己)
+// PartySize 是队友人数(不含自己;入队名单里有自己)
 func (m *Meter) PartySize() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return len(m.party)
+	n := len(m.party)
+	if m.party[m.selfName] {
+		n--
+	}
+	return n
 }
 
 // ours:是自己或队友。还没认出自己时(没抓到进图),认不出的那些可能就是自己,也算
@@ -291,13 +322,23 @@ func (m *Meter) lookup(id int64) Actor {
 }
 
 // Health 记一次血量变化:causer 用 spell 让 target 的血变了 delta(负数是伤害)。
-// at 是抓包时刻(回放时是包上的时间);effType / origin 是伤害类型和来源
-func (m *Meter) Health(at time.Time, target, causer int64, spell int, delta float64, effType, origin uint8) {
+// at 是抓包时刻(回放时是包上的时间);effType / origin 是伤害类型和来源;
+// hp 是目标变化后的血量(hpOK = 包里有),用来认过量治疗
+func (m *Meter) Health(at time.Time, target, causer int64, spell int, delta float64, effType, origin uint8, hp float64, hpOK bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// 过量治疗:治疗之后血量和上一次看到的一样 = 本来就满血(同 StatisticsAnalysis 的 IsMaxHealthReached)
+	last, seen := m.hp[target]
+	if hpOK {
+		m.hp[target] = hp
+	}
 	if delta == 0 || causer == 0 {
 		return // 没有来源的(掉落伤害、自然回血)不进统计
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	if causer == target && delta < 0 {
+		return // 自己扣自己的血(技能消耗之类)不算伤害
+	}
+	overheal := delta > 0 && hpOK && seen && last == hp
 	src, dst := m.lookup(causer), m.lookup(target)
 	// 怪打怪:和玩家无关,不开战斗。认不出的照样算:程序是游戏中途开的、还没切过区时,
 	// 连自己都认不出(2026-12-06 实况:打训练假人,一条都没进统计)
@@ -310,12 +351,13 @@ func (m *Meter) Health(at time.Time, target, causer int64, spell int, delta floa
 		m.overall.overall = true
 	}
 	ours := m.ours(src) || m.ours(dst)
-	open := m.cur != nil && at.Sub(m.cur.End) <= fightIdle
+	open := m.cur != nil && !m.closed && at.Sub(m.cur.End) <= fightIdle
 	targets := []*Fight{m.overall}
 	switch {
 	case ours && !open:
 		m.nextID++
 		m.cur = newFight(m.nextID, at)
+		m.closed = false
 		m.fights = append(m.fights, m.cur)
 		if len(m.fights) > maxFights {
 			m.fights = m.fights[len(m.fights)-maxFights:]
@@ -351,6 +393,8 @@ func (m *Meter) Health(at time.Time, target, causer int64, spell int, delta floa
 			addTo(&s.DmgOrigin, origin, v)
 			t.Taken += v
 			addTo(&t.TakenFrom, src.Key, v)
+		} else if overheal {
+			s.Overheal += delta
 		} else {
 			s.Heal += delta
 			s.HealHits++
@@ -527,6 +571,9 @@ func (m *Meter) Snapshot(seg int, mode, scope string, spellName func(int) string
 		}
 		for k, amt := range targets {
 			r.Targets = append(r.Targets, Part{Name: name(k), Value: amt, Pct: amt / v})
+		}
+		if mode == ModeHeal && s.Overheal > 0 {
+			r.Kinds = append(r.Kinds, Part{Name: "过量治疗(不计入)", Value: s.Overheal, Pct: s.Overheal / (v + s.Overheal)})
 		}
 		if mode == ModeDamage {
 			for k, amt := range s.DmgType {

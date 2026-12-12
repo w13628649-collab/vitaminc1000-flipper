@@ -14,7 +14,7 @@ if (["party", "players", "all"].includes(qp.get("scope"))) state.scope = qp.get(
 if (["damage", "heal", "taken"].includes(qp.get("mode"))) state.mode = qp.get("mode");
 if (/^-?\d+$/.test(qp.get("seg") || "")) state.seg = Number(qp.get("seg"));
 function savePrefs() {
-  try { localStorage.setItem("dps.prefs", JSON.stringify({ scope: state.scope, topn: $("topn").value, rptmode2: $("rptmode").value })); } catch (e) { /* 不记 */ }
+  try { localStorage.setItem("dps.prefs", JSON.stringify({ scope: state.scope })); } catch (e) { /* 不记 */ }
 }
 
 function el(tag, cls, text) {
@@ -108,6 +108,7 @@ function renderDetail(r) {
   const which = state.open.get(r.key);
   const defs = [["spells", "技能"], ["targets", state.mode === "taken" ? "来源" : "目标"]];
   if (state.mode === "damage") defs.push(["kinds", "分类"]);
+  else if (state.mode === "heal" && r.kinds.length) defs.push(["kinds", "过量"]); // 满血时奶的,不计入治疗量
   for (const [k, label] of defs) {
     if (!r[k] || !r[k].length) continue;
     const b = el("button", k === which ? "on" : null, label);
@@ -162,18 +163,25 @@ function renderStatus(st) {
 }
 
 // ── 战报:复制到剪贴板,自己到队伍 / 公会 / 说话频道 Ctrl+V。
-// Boss 战第一行是 Boss 名和战斗时长;打小怪不报怪名。下面每人一行:总量、每秒、占比
+// 游戏聊天框粘不进换行(2026-12-09 用户确认),而且有字数上限,所以一行、只报前 5、越短越好:
+//   Boss 战开头是 Boss 名和时长;打小怪不报怪名。治疗 / 承伤开头带口径
+//   每人「名次.名字 总量 每秒 占比」,数字不带千分位,占比取整
+const REPORT_TOP = 5;
+function short(v) {
+  if (v >= 1e8) return (v / 1e8).toFixed(1) + "亿";
+  if (v >= 1e4) return (v / 1e4).toFixed(v >= 1e6 ? 0 : 1) + "万";
+  return String(Math.round(v));
+}
 function reportText() {
   const s = state.data && state.data.segment;
   if (!s || !s.rows.length) return "";
-  const n = Number($("topn").value) || 5;
-  const lines = [];
-  const word = state.mode === "damage" ? "" : MODE_WORD[state.mode] + " ";
-  if (s.boss) lines.push(`${bossName(s)} ${word}${fmtSec(s.seconds)}`);
-  else if (word) lines.push(`${word}${fmtSec(s.seconds)}`);
-  s.rows.slice(0, n).forEach((r, i) =>
-    lines.push(`${i + 1}. ${r.name} ${fmt(r.value)} ${fmt(r.per_sec)}/秒 ${(r.pct * 100).toFixed(1)}%`));
-  return lines;
+  const parts = [];
+  const word = state.mode === "damage" ? "" : MODE_WORD[state.mode];
+  if (s.boss) parts.push(`${bossName(s)}${word ? " " + word : ""} ${fmtSec(s.seconds)}`);
+  else if (word) parts.push(word);
+  s.rows.slice(0, REPORT_TOP).forEach((r, i) =>
+    parts.push(`${i + 1}.${r.name} ${short(r.value)} ${short(r.per_sec)}/秒 ${Math.round(r.pct * 100)}%`));
+  return parts.join(" ");
 }
 async function copy(text) {
   try {
@@ -197,33 +205,10 @@ function toast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, 2500);
 }
-// 三种复制法:
-//   multi 多行(默认):一次复制整份,行间用单独的 LF。游戏聊天能发多行消息(2026-12-07 用户截图里
-//         有人发了),但 Windows 的 CRLF 粘进去换行被吞了,改用 LF
-//   line  逐行:点一次「报」复制下一行,发出去再点。一分钟没点、或者换了场 / 口径 / 范围从头开始
-//   one   整段一行,用 | 隔开
-const rep = { lines: [], next: 0, at: 0, key: "" };
 $("report").onclick = async () => {
-  const mode = $("rptmode").value;
-  if (mode === "multi" || mode === "one") {
-    const lines = reportText();
-    if (!lines.length) return toast("这一段还没有数");
-    const text = mode === "multi" ? lines.join(String.fromCharCode(10)) : lines.join(" | ");
-    return toast(await copy(text) ? "已复制战报:到游戏聊天框选好频道,Ctrl+V 发出去" : "复制失败");
-  }
-  const key = [state.seg, state.mode, state.scope].join("|");
-  if (!rep.lines.length || rep.next >= rep.lines.length || Date.now() - rep.at > 60000 || rep.key !== key) {
-    rep.lines = reportText();
-    rep.next = 0;
-    rep.key = key;
-  }
-  if (!rep.lines.length) return toast("这一段还没有数");
-  const i = rep.next++;
-  rep.at = Date.now();
-  const ok = await copy(rep.lines[i]);
-  toast(!ok ? "复制失败" : i + 1 < rep.lines.length
-    ? `已复制第 ${i + 1}/${rep.lines.length} 行:Ctrl+V 发出去,再点「报」复制下一行`
-    : `已复制最后一行(${rep.lines.length}/${rep.lines.length})`);
+  const text = reportText();
+  if (!text) return toast("这一段还没有数");
+  toast(await copy(text) ? `已复制战报(${text.length} 字):到游戏聊天框选好频道,Ctrl+V 发出去` : "复制失败");
 };
 
 // ── 窗口:拖动、最小化、关闭、透明度、置顶(只在程序窗口里有) ──
@@ -259,10 +244,6 @@ $("topmost").onchange = e => hasWin && window.winSetTopmost(e.target.checked);
 $("seg").onchange = e => { state.seg = Number(e.target.value); state.open.clear(); refresh(); };
 $("scope").value = state.scope;
 $("scope").onchange = e => { state.scope = e.target.value; savePrefs(); refresh(); };
-if (["3", "5", "10"].includes(String(saved.topn))) $("topn").value = String(saved.topn);
-$("topn").onchange = savePrefs;
-if (["multi", "line", "one"].includes(saved.rptmode2)) $("rptmode").value = saved.rptmode2;
-$("rptmode").onchange = savePrefs;
 $("mode").value = state.mode;
 $("mode").onchange = e => { state.mode = e.target.value; state.open.clear(); refresh(); };
 // 重置:窗口里自己画的确认框(系统 confirm 弹窗和界面不搭,还会超出小窗口)

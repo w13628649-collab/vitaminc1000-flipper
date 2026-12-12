@@ -28,13 +28,13 @@ func TestMeter_分场_伤害治疗_每秒_只看自己和队伍(t *testing.T) {
 	m.PartySet([]string{"队友"})
 	m.SawMob(100, 0)
 	m.SawMob(101, 0)
-	m.Health(sec(0), 100, 1, 7, -300, 1, 2) // 我打怪
-	m.Health(sec(5), 100, 2, 9, -100, 2, 0) // 队友打怪
-	m.Health(sec(6), 100, 3, 9, -999, 2, 0) // 路人打怪
-	m.Health(sec(9), 1, 2, 11, 50, 0, 0)    // 队友奶我
-	m.Health(sec(9), 100, 101, 3, -1, 0, 0) // 怪打怪:不进统计
+	m.Health(sec(0), 100, 1, 7, -300, 1, 2, 0, false) // 我打怪
+	m.Health(sec(5), 100, 2, 9, -100, 2, 0, 0, false) // 队友打怪
+	m.Health(sec(6), 100, 3, 9, -999, 2, 0, 0, false) // 路人打怪
+	m.Health(sec(9), 1, 2, 11, 50, 0, 0, 0, false)    // 队友奶我
+	m.Health(sec(9), 100, 101, 3, -1, 0, 0, 0, false) // 怪打怪:不进统计
 	// 停了超过 8 秒:新的一场
-	m.Health(sec(30), 100, 1, 7, -40, 1, 2)
+	m.Health(sec(30), 100, 1, 7, -40, 1, 2, 0, false)
 
 	s, fights := m.Snapshot(SegCurrent, ModeDamage, ScopeParty, noName)
 	if len(fights) != 2 || s.ID != 2 || s.Total != 40 || len(s.Rows) != 1 || !s.Rows[0].Self {
@@ -80,11 +80,11 @@ func TestMeter_别人打架不续我的这场(t *testing.T) {
 	m.SawCharacter(3, "路人", "")
 	m.SawMob(100, 0)
 	m.SawMob(200, 0)
-	m.Health(sec(0), 100, 1, 7, -300, 1, 2)
+	m.Health(sec(0), 100, 1, 7, -300, 1, 2, 0, false)
 	for _, x := range []float64{4, 8, 12, 16, 20} {
-		m.Health(sec(x), 200, 3, 9, -50, 1, 2) // 路人一直在打别的怪
+		m.Health(sec(x), 200, 3, 9, -50, 1, 2, 0, false) // 路人一直在打别的怪
 	}
-	m.Health(sec(20), 100, 1, 7, -40, 1, 2) // 我 20 秒后又开打
+	m.Health(sec(20), 100, 1, 7, -40, 1, 2, 0, false) // 我 20 秒后又开打
 	s, fights := m.Snapshot(SegCurrent, ModeDamage, ScopeParty, noName)
 	if len(fights) != 2 || s.Total != 40 || s.Seconds != 1 {
 		t.Fatalf("应该是新的一场、只有这一下 40:%d 场 %+v", len(fights), s)
@@ -101,12 +101,12 @@ func TestMeter_切区按名字合并_ID复用不串人(t *testing.T) {
 	m := NewMeter()
 	m.Joined(10, "我")
 	m.SawMob(500, 0)
-	m.Health(sec(0), 500, 10, 1, -100, 1, 0)
+	m.Health(sec(0), 500, 10, 1, -100, 1, 0, 0, false)
 	m.Joined(20, "我") // 切区,我变成 20
 	m.SawCharacter(10, "火法", "")
 	m.SawMob(600, 0)
-	m.Health(sec(20), 600, 20, 1, -50, 1, 0)  // 我
-	m.Health(sec(21), 600, 10, 2, -999, 2, 0) // 火法拿到了我旧的 ID
+	m.Health(sec(20), 600, 20, 1, -50, 1, 0, 0, false)  // 我
+	m.Health(sec(21), 600, 10, 2, -999, 2, 0, 0, false) // 火法拿到了我旧的 ID
 	all, _ := m.Snapshot(SegOverall, ModeDamage, ScopePlayers, noName)
 	if len(all.Rows) != 2 || all.Rows[0].Name != "火法" || all.Rows[1].Name != "我" || all.Rows[1].Value != 150 {
 		t.Fatalf("%+v", all.Rows)
@@ -117,7 +117,7 @@ func TestMeter_切区按名字合并_ID复用不串人(t *testing.T) {
 func TestMeter_后认出的名字补上(t *testing.T) {
 	m := NewMeter()
 	m.Joined(1, "我")
-	m.Health(sec(0), 1, 5, 3, -10, 1, 0)
+	m.Health(sec(0), 1, 5, 3, -10, 1, 0, 0, false)
 	m.SawCharacter(5, "路人", "")
 	s, _ := m.Snapshot(SegCurrent, ModeDamage, ScopePlayers, noName)
 	if len(s.Rows) != 1 || s.Rows[0].Name != "路人" || s.Rows[0].Key != "p:路人" {
@@ -133,7 +133,7 @@ func TestMeter_后认出的名字补上(t *testing.T) {
 // 两边都认不出也要算,显示成「未识别」(2026-12-06 实况:打训练假人,一条都没进统计)
 func TestMeter_中途开认不出的也算(t *testing.T) {
 	m := NewMeter()
-	m.Health(sec(0), 900, 800, 7, -120, 1, 0)
+	m.Health(sec(0), 900, 800, 7, -120, 1, 0, 0, false)
 	s, _ := m.Snapshot(SegCurrent, ModeDamage, ScopeParty, noName)
 	if len(s.Rows) != 1 || s.Rows[0].Name != "未识别 #800" || s.Rows[0].Value != 120 || m.SelfKnown() {
 		t.Fatalf("%+v", s.Rows)
@@ -246,7 +246,8 @@ func TestLocalCapture_回放真实决斗(t *testing.T) {
 	}
 	_, fights := m.Snapshot(SegOverall, ModeDamage, ScopePlayers, noName)
 	all, _ := m.Snapshot(SegOverall, ModeDamage, ScopePlayers, noName)
-	if m.Events() != 370 || len(fights) != 0 || all.Total != 12969 || all.Rows[0].Name != "Crrit" || all.Rows[0].Value != 3420 {
+	// 368 / 10569:有两条「系统」类自伤(来源=目标,各 1200)不再算伤害
+	if m.Events() != 368 || len(fights) != 0 || all.Total != 10569 || all.Rows[0].Name != "Crrit" || all.Rows[0].Value != 3420 {
 		t.Fatalf("事件 %d、%d 场、合计 %v、第一 %+v", m.Events(), len(fights), all.Total, all.Rows[0])
 	}
 }
@@ -285,5 +286,71 @@ func TestIPv4UDPPayload(t *testing.T) {
 	tcp[9] = 6
 	if ipv4UDPPayload(tcp, ps) != nil {
 		t.Fatal("TCP 不归这里")
+	}
+}
+
+// 借鉴 StatisticsAnalysis:入队名单的 GUID 可能是一整块字节、名字可能是 []any;
+// 没见过入队、只在视野里见过的人(NewCharacter k7)离队也认得;名单里的自己不算队友
+func TestDecode_队伍名单的另一种形态(t *testing.T) {
+	m := NewMeter()
+	d := &decoder{m: m, now: t0}
+	d.onResponse(1, 0, "", map[byte]any{paramOpCode: int16(opJoin), 0: int64(1), 2: "我"})
+	g := func(b byte) []byte { x := make([]byte, 16); x[0] = b; return x }
+	flat := append(append(append([]byte{}, g(1)...), g(2)...), g(3)...)
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evPartyJoined), 8: flat, 9: []any{"我", "甲", "乙"}})
+	if m.PartySize() != 2 {
+		t.Fatalf("队友 %d(名单 %v)", m.PartySize(), m.party)
+	}
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evNewCharacter), 0: int64(50), 1: "丙", 7: g(9)})
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evPartyPlayerIn), 1: g(9), 2: "丙"})
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evPartyPlayerOut), 1: g(2)})
+	if m.PartySize() != 2 || m.party["甲"] || !m.party["丙"] {
+		t.Fatalf("甲走丙来:%v", m.party)
+	}
+	// 半块 GUID 不认
+	if guidList(flat[:20]) != nil {
+		t.Fatal("长度不是 16 的倍数不该认")
+	}
+}
+
+// 服务端说全队脱战,马上再打就是新的一场(不用等 8 秒)
+func TestMeter_服务端脱战就分场(t *testing.T) {
+	m := NewMeter()
+	d := &decoder{m: m, now: t0}
+	m.Joined(1, "我")
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evCombatState), 0: int64(1), 1: true, 2: false})
+	m.Health(sec(0), 100, 1, 7, -300, 1, 2, 0, false)
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evCombatState), 0: int64(1), 1: false, 2: false})
+	m.Health(sec(2), 100, 1, 7, -40, 1, 2, 0, false)
+	s, fights := m.Snapshot(SegCurrent, ModeDamage, ScopeParty, func(int) string { return "" })
+	if len(fights) != 2 || s.Total != 40 {
+		t.Fatalf("场数 %d,当前 %v", len(fights), s.Total)
+	}
+	// 路人的战斗状态不影响
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evCombatState), 0: int64(77), 1: true, 2: true})
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evCombatState), 0: int64(1), 1: true})
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evCombatState), 0: int64(1), 1: false, 2: false})
+	if !m.closed {
+		t.Fatal("我脱战了,路人不该挡着")
+	}
+}
+
+// 满血时的治疗算过量,不进治疗量;自己扣自己的血不算伤害
+func TestMeter_过量治疗和自伤(t *testing.T) {
+	m := NewMeter()
+	m.Joined(1, "我")
+	m.Health(sec(0), 1, 2, 5, -100, 1, 0, 900, true) // 挨打到 900
+	m.Health(sec(1), 1, 1, 6, 100, 0, 0, 1000, true) // 奶回 1000:有效
+	m.Health(sec(2), 1, 1, 6, 100, 0, 0, 1000, true) // 满血还奶:过量
+	m.Health(sec(3), 1, 1, 8, -50, 2, 7, 950, true)  // 技能扣自己血:不算伤害
+	s, _ := m.Snapshot(SegCurrent, ModeHeal, ScopeAll, func(int) string { return "" })
+	if len(s.Rows) != 1 || s.Rows[0].Value != 100 || len(s.Rows[0].Kinds) != 1 || s.Rows[0].Kinds[0].Value != 100 {
+		t.Fatalf("治疗 %+v", s.Rows)
+	}
+	s, _ = m.Snapshot(SegCurrent, ModeDamage, ScopeAll, func(int) string { return "" })
+	for _, r := range s.Rows {
+		if r.Self {
+			t.Fatalf("自伤进了伤害:%+v", r)
+		}
 	}
 }

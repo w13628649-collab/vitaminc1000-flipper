@@ -16,16 +16,19 @@ import (
 //	事件 6 HealthUpdate   k0 目标 · k1 服务端时刻 · k2 血量变化(float32,负数是伤害) · k3 新血量
 //	                      k4 效果类型 · k5 效果来源 · k6 来源对象 · k7 技能编号(-1 = 普攻)
 //	事件 7 HealthUpdates  同上,k0 是一个目标,k1~k7 是数组(一包里同一个目标挨的好几下)
-//	事件 29 NewCharacter  k0 对象 · k1 名字 · k8 公会
+//	事件 29 NewCharacter  k0 对象 · k1 名字 · k7 GUID · k8 公会
+//	事件 277 InCombatStateUpdate  k0 对象 · k1 主动战斗(打别人) · k2 被动战斗(挨打),两个都 false = 脱战
 //	事件 123 NewMob       k0 对象 · k1 怪物编号(减 16 是 mobs 里的下标,见 gamedata.go)
 //	操作 2 Join 的响应    k0 自己的对象 · k2 角色名
 //
 // 队伍事件的码取自 1.32.030 的码表,1.32.040 上还没在录包里见过,所以除了认码还按字段形状核一遍
 // (同 StatisticsAnalysis 的 PartyJoinedEvent 等):
 //
-//	230 PartyJoined        k8 队员 GUID 数组 · k9 队员名数组(两者等长)
+//	230 PartyJoined        k8 队员 GUID · k9 队员名数组(两者等长)。k8 有两种形态:每人一个 16 字节数组,
+//	                       或者 16×人数 的一整块字节(StatisticsAnalysis 两种都认;以前只认前一种,
+//	                       碰上后一种人数对不上就整条丢掉——2026-12-08「11 人的队,队友 0 人」最可能就是这个)
 //	232 PartyPlayerJoined  k1 GUID · k2 名字
-//	234 PartyPlayerLeft    k1 GUID(没有名字,靠前两个事件记下的 GUID → 名字)
+//	234 PartyPlayerLeft    k1 GUID(没有名字,靠前两个事件和 NewCharacter k7 记下的 GUID → 名字)
 //	231 PartyDisbanded
 //
 // 事件的真码在 params[252],操作的在 params[253](Protocol18)。码随游戏升版可能变,
@@ -39,6 +42,7 @@ const (
 	evPartyDisband   = 231
 	evPartyPlayerIn  = 232
 	evPartyPlayerOut = 234
+	evCombatState    = 277
 	opJoin           = 2
 
 	paramEventCode = 252
@@ -61,7 +65,7 @@ type decoder struct {
 func (d *decoder) diagnose(code int64, params map[byte]any) {
 	d.logShape("事件", code, params, (code >= 228 && code <= 248) || (code >= 504 && code <= 509))
 	if code != evPartyJoined {
-		if names, _ := params[9].([]string); len(names) > 0 && len(guidList(params[8])) == len(names) {
+		if names := strList(params[9]); len(names) > 0 && len(guidList(params[8])) == len(names) {
 			slog.Info("按形状认出入队名单", "code", code, "members", len(names))
 			d.partyJoined(params)
 		}
@@ -81,9 +85,14 @@ func (d *decoder) logShape(kind string, code int64, params map[byte]any, force b
 	names := false
 	for k, v := range params {
 		s := fmt.Sprintf("k%d:%T", k, v)
-		if ss, ok := v.([]string); ok {
-			s += fmt.Sprintf("(%d)", len(ss))
-			names = names || len(ss) >= 2
+		switch x := v.(type) {
+		case []string:
+			s += fmt.Sprintf("(%d)", len(x))
+			names = names || len(x) >= 2
+		case []any:
+			s += fmt.Sprintf("(%d)", len(x))
+		case []byte:
+			s += fmt.Sprintf("(%d)", len(x))
 		}
 		shape = append(shape, s)
 	}
@@ -129,6 +138,7 @@ func (d *decoder) onEvent(_ byte, params map[byte]any) {
 	case evHealthUpdate:
 		target, ok1 := num(params[0])
 		delta, ok2 := fnum(params[2])
+		hp, hpOK := fnum(params[3])
 		causer, _ := num(params[6])
 		spell, ok3 := num(params[7])
 		et, _ := num(params[4])
@@ -137,7 +147,7 @@ func (d *decoder) onEvent(_ byte, params map[byte]any) {
 			if !ok3 {
 				spell = -1
 			}
-			d.m.Health(d.now, target, causer, int(spell), delta, uint8(et), uint8(eo))
+			d.m.Health(d.now, target, causer, int(spell), delta, uint8(et), uint8(eo), hp, hpOK)
 		}
 	case evHealthUpdates:
 		target, ok := num(params[0])
@@ -145,6 +155,7 @@ func (d *decoder) onEvent(_ byte, params map[byte]any) {
 			return
 		}
 		deltas := fnums(params[2])
+		hps := fnums(params[3])
 		types, origins := nums(params[4]), nums(params[5])
 		causers := nums(params[6])
 		spells := nums(params[7])
@@ -155,14 +166,19 @@ func (d *decoder) onEvent(_ byte, params map[byte]any) {
 			return def
 		}
 		for i, delta := range deltas {
+			var hp float64
+			if i < len(hps) {
+				hp = hps[i]
+			}
 			d.m.Health(d.now, target, at(causers, i, 0), int(at(spells, i, -1)), delta,
-				uint8(at(types, i, 0)), uint8(at(origins, i, 9)))
+				uint8(at(types, i, 0)), uint8(at(origins, i, 9)), hp, i < len(hps))
 		}
 	case evNewCharacter:
 		id, ok := num(params[0])
 		name, _ := params[1].(string)
 		if ok && name != "" {
 			guild, _ := params[8].(string)
+			d.rememberGUID(guidKey(params[7]), name)
 			d.m.SawCharacter(id, name, guild)
 		}
 	case evNewMob:
@@ -184,14 +200,22 @@ func (d *decoder) onEvent(_ byte, params map[byte]any) {
 		}
 	case evPartyDisband:
 		d.m.PartySet(nil)
+	case evCombatState:
+		// 认形状:k0 对象、k1/k2 布尔。码漂到别的事件上时形状对不上,宁可不认
+		id, ok := num(params[0])
+		active, ok1 := params[1].(bool)
+		passive, ok2 := params[2].(bool)
+		if ok && (ok1 || ok2) {
+			d.m.CombatState(id, active || passive)
+		}
 	}
 }
 
 // partyJoined:k8 是 GUID 数组、k9 是名字数组,对不上形状就不认(码漂了宁可不认,也别把
 // 别的事件当成入队)
 func (d *decoder) partyJoined(params map[byte]any) {
-	names, ok := params[9].([]string)
-	if !ok || len(names) == 0 {
+	names := strList(params[9])
+	if len(names) == 0 {
 		return
 	}
 	guids := guidList(params[8])
@@ -208,7 +232,7 @@ func (d *decoder) rememberGUID(guid, name string) {
 	if guid == "" {
 		return
 	}
-	if d.guids == nil {
+	if d.guids == nil || len(d.guids) > 20000 { // 视野里见过的人都记,设个顶免得一直长
 		d.guids = map[string]string{}
 	}
 	d.guids[guid] = name
@@ -227,9 +251,31 @@ func guidKey(v any) string {
 	return ""
 }
 
+// strList 认 []string 和元素是字符串的 []any 两种形态
+func strList(v any) []string {
+	switch x := v.(type) {
+	case []string:
+		return x
+	case []any:
+		out := make([]string, len(x))
+		for i, e := range x {
+			out[i] = str(e)
+		}
+		return out
+	}
+	return nil
+}
+
 func guidList(v any) []string {
 	var out []string
 	switch x := v.(type) {
+	case []byte: // 16×人数 连成一整块
+		if len(x) == 0 || len(x)%16 != 0 {
+			return nil
+		}
+		for i := 0; i < len(x); i += 16 {
+			out = append(out, string(x[i:i+16]))
+		}
 	case [][]byte:
 		for _, b := range x {
 			out = append(out, guidKey(b))

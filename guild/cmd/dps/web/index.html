@@ -21,7 +21,7 @@
     <option value="all">含怪</option>
   </select>
   <span id="summary"></span>
-  <button id="report" class="ico" title="复制战报到剪贴板,到游戏聊天框 Ctrl+V 发出去(⚙ 里可改成逐行复制)">报</button>
+  <button id="report" class="ico" title="复制战报(一行,前 5 名)到剪贴板,到游戏聊天框 Ctrl+V 发出去">报</button>
   <button id="reset" class="ico" title="清掉所有战斗记录">↺</button>
   <button id="gear" class="ico" title="设置">⚙</button>
   <button id="min" class="ico win" title="最小化">–</button>
@@ -31,8 +31,6 @@
   <label>透明度 <input type="range" id="opacity" min="30" max="100" step="5"> <span id="opv"></span></label>
   <label class="chk"><input type="checkbox" id="topmost"> 置顶(盖在游戏画面上)</label>
   <p class="warn">置顶的窗口盖在游戏画面上,属于 SBI 公开规定里明确禁止的「游戏画面上额外显示信息」一类,开不开你自己决定。</p>
-  <label>战报列前 <select id="topn"><option>3</option><option selected>5</option><option>10</option></select> 名,
-    <select id="rptmode"><option value="multi">多行</option><option value="line">逐行复制</option><option value="one">整段一行</option></select></label>
 </div>
 <div id="confirm" class="pop" hidden>
   <p>清掉所有战斗记录?</p>
