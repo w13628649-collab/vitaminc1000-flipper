@@ -42,6 +42,7 @@ function color(row) {
   return `hsl(${h} 42% 36%)`;
 }
 const MODE_WORD = { damage: "伤害", heal: "治疗", taken: "承伤" };
+const COL_HEAD = { damage: ["总伤害", "秒伤"], heal: ["总治疗", "秒疗"], taken: ["总承伤", "每秒"] };
 
 async function refresh() {
   const q = new URLSearchParams({ seg: state.seg, mode: state.mode, scope: state.scope });
@@ -62,13 +63,14 @@ function render() {
   const d = state.data;
   renderSegments(d.fights);
   const s = d.segment;
-  // 标题栏中间的摘要:Boss 战带 Boss 名;其余只给时长、合计、每秒(场名在悬停里)
+  // 标题栏中间的摘要:Boss 战带 Boss 名,后面是全队合计。时长、每秒不放这里(2026-12-12 用户要求),
+  // 每人的每秒在列表里,场名和时长在悬停里
   const sum = $("summary");
   sum.replaceChildren();
   if (s.rows.length) {
     if (s.boss) sum.append(el("b", null, bossName(s) + " "));
-    sum.append(`${fmtSec(s.seconds)} · `, el("b", null, fmt(s.total)), ` · ${fmt(s.total / Math.max(1, s.seconds))}/秒`);
-    sum.title = s.label;
+    sum.append(el("b", null, fmt(s.total)));
+    sum.title = `${s.label} · ${fmtSec(s.seconds)} · 全队 ${fmt(s.total / Math.max(1, s.seconds))}/秒`;
   } else {
     sum.textContent = d.fights.length ? "这段没有数" : "等待战斗";
     sum.title = d.fights.length ? "这一段里没有数,换个范围看看" : "开打之后这里自动出现";
@@ -78,6 +80,13 @@ function render() {
   // 认不出自己(程序是游戏中途开的,没抓到进区):放在列表最上面,不让人到底部找
   if (!d.status.self_known && d.status.game_running) rows.append(el("div", "notice", "切一次区(进出城门或传送),就能认出你和队友的名字"));
   if (!s.rows.length) rows.append(el("div", "empty", d.fights.length ? "这一段里没有数(范围换成「玩家」看看)" : "等待战斗…"));
+  // 表头:列名跟着口径走,和下面每行的三列对齐
+  if (s.rows.length) {
+    const [tot, ps] = COL_HEAD[state.mode];
+    const head = el("div", "colhead");
+    head.append(el("span", "name", "名字"), el("span", "num tot", tot), el("span", "num ps", ps), el("span", "num pct", "占比"));
+    rows.append(head);
+  }
   const top = s.rows.length ? s.rows[0].value : 1;
   s.rows.forEach((r, i) => {
     const row = el("div", "row" + (r.self ? " self" : ""));
@@ -87,7 +96,7 @@ function render() {
     const txt = el("div", "txt");
     const name = el("span", "name", `${i + 1}. ${r.name}`);
     if (r.guild) name.append(el("small", null, r.guild));
-    txt.append(name, el("span", "num", fmt(r.value)), el("span", "num ps", `${fmt(r.per_sec)}/秒`),
+    txt.append(name, el("span", "num tot", fmt(r.value)), el("span", "num ps", fmt(r.per_sec)),
       el("span", "num pct", (r.pct * 100).toFixed(1) + "%"));
     row.append(bar, txt);
     row.title = `${r.hits ? r.hits + " 下 · " : ""}点开看明细`;
