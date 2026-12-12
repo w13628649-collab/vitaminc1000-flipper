@@ -73,6 +73,7 @@ func main() {
 		}
 	} else {
 		e.npcap = pcapdriver.Check()
+		loadParty(e.meter, configDir(), time.Now())
 		go e.consume(ctx, ch)
 		go e.watchProcesses(ctx)
 		go e.live.run(ctx)
@@ -103,7 +104,9 @@ func setupLog() {
 	if err != nil {
 		return
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, f), nil)))
+	// 文件写在前面:双击打开的窗口程序没有控制台,写 Stderr 会失败,而 MultiWriter 碰到第一个
+	// 失败就不往后写了——以前 Stderr 在前,实际运行时日志一条都没写进文件(2026-12-12 发现)
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(f, os.Stderr), nil)))
 }
 
 func runDumpGameData(dir, out string) int {

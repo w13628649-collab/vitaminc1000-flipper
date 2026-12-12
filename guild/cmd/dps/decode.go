@@ -30,6 +30,8 @@ import (
 //	232 PartyPlayerJoined  k1 GUID · k2 名字
 //	234 PartyPlayerLeft    k1 GUID(没有名字,靠前两个事件和 NewCharacter k7 记下的 GUID → 名字)
 //	231 PartyDisbanded
+//	238 PartyPlayerUpdated k0 名字 · k1 布尔(StatisticsAnalysis 的注释:map[0:Bruno313 1:true 3:5])。
+//	                       只要是这个形状就把名字算进队伍——程序重开后没赶上入队,靠它补
 //
 // 事件的真码在 params[252],操作的在 params[253](Protocol18)。码随游戏升版可能变,
 // 变了这里就一条都对不上,状态栏的「伤害事件」会一直是 0
@@ -42,6 +44,7 @@ const (
 	evPartyDisband   = 231
 	evPartyPlayerIn  = 232
 	evPartyPlayerOut = 234
+	evPartyUpdated   = 238
 	evCombatState    = 277
 	opJoin           = 2
 
@@ -200,6 +203,12 @@ func (d *decoder) onEvent(_ byte, params map[byte]any) {
 		}
 	case evPartyDisband:
 		d.m.PartySet(nil)
+	case evPartyUpdated:
+		if name := str(params[0]); name != "" {
+			if _, ok := params[1].(bool); ok {
+				d.m.PartyAdd(name)
+			}
+		}
 	case evCombatState:
 		// 认形状:k0 对象、k1/k2 布尔。码漂到别的事件上时形状对不上,宁可不认
 		id, ok := num(params[0])

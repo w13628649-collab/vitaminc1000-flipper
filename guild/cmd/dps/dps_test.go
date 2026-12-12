@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -352,5 +353,62 @@ func TestMeter_过量治疗和自伤(t *testing.T) {
 		if r.Self {
 			t.Fatalf("自伤进了伤害:%+v", r)
 		}
+	}
+}
+
+// 队伍名单存盘:重开程序读回来;换了角色作废;过期、改坏的不用;实况名单一来就换掉
+func TestParty_存盘读回(t *testing.T) {
+	dir := t.TempDir()
+	m := NewMeter()
+	m.Joined(1, "我")
+	m.PartySet([]string{"我", "甲", "乙"})
+	ver := saveParty(m, dir, -1, t0)
+	if again := saveParty(m, dir, ver, t0); again != ver {
+		t.Fatal("没变不该重存")
+	}
+
+	m2 := NewMeter()
+	loadParty(m2, dir, t0.Add(time.Hour))
+	if !m2.PartyRestored() {
+		t.Fatal("没读回来")
+	}
+	m2.Joined(5, "我")
+	if m2.PartySize() != 2 || !m2.PartyRestored() {
+		t.Fatalf("读回后队友 %d", m2.PartySize())
+	}
+	m2.PartySet([]string{"我", "丙"})
+	if m2.PartyRestored() || m2.PartySize() != 1 {
+		t.Fatal("实况名单该把存的换掉")
+	}
+
+	m3 := NewMeter()
+	loadParty(m3, dir, t0.Add(time.Hour))
+	m3.Joined(5, "另一个角色")
+	if m3.PartySize() != 0 {
+		t.Fatal("换了角色,存的名单不该作数")
+	}
+
+	m4 := NewMeter()
+	loadParty(m4, dir, t0.Add(partyMaxAge+time.Minute))
+	if m4.PartyRestored() {
+		t.Fatal("过期的不该用")
+	}
+
+	os.WriteFile(filepath.Join(dir, partyFile), []byte(`{"saved":"2026-12-06T20:00:00Z","self":"我","names":[""]}`), 0o644)
+	m5 := NewMeter()
+	loadParty(m5, dir, t0)
+	if m5.PartyRestored() {
+		t.Fatal("空名字的不该用")
+	}
+}
+
+// 238 PartyPlayerUpdated:k0 名字 + k1 布尔,算进队伍
+func TestDecode_队员状态更新(t *testing.T) {
+	m := NewMeter()
+	d := &decoder{m: m, now: t0}
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evPartyUpdated), 0: "甲", 1: true, 3: uint8(5)})
+	d.onEvent(1, map[byte]any{paramEventCode: int16(evPartyUpdated), 0: "乙", 1: int32(3)}) // 形状不对
+	if !m.party["甲"] || m.party["乙"] {
+		t.Fatalf("名单 %v", m.party)
 	}
 }

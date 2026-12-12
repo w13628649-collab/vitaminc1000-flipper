@@ -157,7 +157,8 @@ function renderStatus(st) {
   const live = st.last_photon_s != null && st.last_photon_s < 15;
   const dot = el("span", "dot" + (live ? " ok" : st.game_running ? "" : " idle"));
   const parts = [live ? "抓包中" : st.game_running ? "没收到游戏包" : "等游戏开"];
-  parts.push(st.self_known ? `队友 ${st.party} 人` : "还没认出自己");
+  // 队友名单是上次存下来的(程序重开过,还没收到实况的入队名单),标出来:可能已经过时
+  parts.push(st.self_known ? `队友 ${st.party} 人${st.party_saved ? "(上次记下的)" : ""}` : "还没认出自己");
   parts.push(`游戏包 ${st.photon_total.toLocaleString("zh-CN")}`, `事件 ${st.events.toLocaleString("zh-CN")}`);
   if (st.proxies && st.proxies.length) parts.push(st.proxies.join("、"));
   $("stat").replaceChildren(dot, document.createTextNode(parts.join(" · ")));

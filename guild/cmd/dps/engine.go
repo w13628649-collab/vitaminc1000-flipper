@@ -141,7 +141,9 @@ func (e *engine) consume(ctx context.Context, ch <-chan rawPacket) {
 func (e *engine) watchProcesses(ctx context.Context) {
 	t := time.NewTicker(3 * time.Second)
 	defer t.Stop()
+	saved := -1
 	for {
+		saved = saveParty(e.meter, configDir(), saved, time.Now())
 		p := scanProcesses()
 		ports := gameUDPPorts(p.gamePIDs)
 		e.mu.Lock()
@@ -196,9 +198,10 @@ type Status struct {
 	LastPhotonS *float64    `json:"last_photon_s"` // 多少秒前收到最后一个游戏包;没收到过为 null
 	Events      int64       `json:"events"`
 	Spells      string      `json:"spells"`
-	Party       int         `json:"party"`      // 队友人数(不含自己)
-	SelfKnown   bool        `json:"self_known"` // 认出自己没有
-	Wide        bool        `json:"wide"`       // 已放宽到全部 UDP
+	Party       int         `json:"party"`       // 队友人数(不含自己)
+	PartySaved  bool        `json:"party_saved"` // 队友名单是上次存下来的,还没收到实况
+	SelfKnown   bool        `json:"self_known"`  // 认出自己没有
+	Wide        bool        `json:"wide"`        // 已放宽到全部 UDP
 	Hints       []string    `json:"hints"`
 }
 
@@ -210,7 +213,7 @@ func (e *engine) status() Status {
 	e.mu.Lock()
 	st := Status{Live: liveAvailable, GameRunning: len(e.proc.gamePIDs) > 0, GamePorts: e.ports,
 		Proxies: e.proc.proxies, PhotonTotal: e.photonTotal, Events: e.meter.Events(),
-		Spells: gd.Source(), Party: e.meter.PartySize(), SelfKnown: e.meter.SelfKnown(), Wide: e.wide, Hints: []string{}}
+		Spells: gd.Source(), Party: e.meter.PartySize(), PartySaved: e.meter.PartyRestored(), SelfKnown: e.meter.SelfKnown(), Wide: e.wide, Hints: []string{}}
 	last, quiet := e.lastPhoton, e.quietLocked()
 	e.mu.Unlock()
 	if !last.IsZero() {

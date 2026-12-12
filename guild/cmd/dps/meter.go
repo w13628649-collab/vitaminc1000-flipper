@@ -192,6 +192,8 @@ type Meter struct {
 	hp       map[int64]float64 // 这个区里每个对象最后一次的血量(认过量治疗)
 	combat   map[string]bool   // 服务端说正在战斗的自己 / 队友(事件 277)
 	closed   bool              // 服务端说全队都脱战了:cur 到此为止,下一下开新的一场
+	partyVer int               // 队伍名单每变一次加一(存盘用)
+	restored string            // 队伍名单是上次存下来的:当时是哪个角色存的;实况收到队伍消息后清空
 }
 
 func NewMeter() *Meter {
@@ -213,6 +215,11 @@ func (m *Meter) Joined(selfID int64, name string) {
 	m.zone++
 	m.ents = map[int64]Actor{}
 	m.selfName = name
+	if m.restored != "" && name != m.restored {
+		// 存下来的是另一个角色的队伍,不作数
+		m.party, m.restored = map[string]bool{}, ""
+		m.partyVer++
+	}
 	m.ents[selfID] = m.playerActor(selfID, name, "")
 	m.hp = map[int64]float64{}
 	m.combat = map[string]bool{}
@@ -282,20 +289,57 @@ func (m *Meter) PartySet(names []string) {
 			m.party[n] = true
 		}
 	}
+	m.partyVer++
+	m.restored = ""
+}
+
+// RestoreParty 是程序启动时读回上次存下的队伍名单(self 是当时的角色)。
+// 游戏只在入队那一刻发整队名单,切区、小退都不重发(2026-12-12 用户实测:重开程序、进出区域,队友 0 人),
+// 不存的话程序一重开就认不出队友了
+func (m *Meter) RestoreParty(self string, names []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.party = map[string]bool{}
+	for _, n := range names {
+		m.party[n] = true
+	}
+	m.restored = self
+}
+
+// PartyState 给存盘用:版本号、当前角色、名单
+func (m *Meter) PartyState() (ver int, self string, names []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for n := range m.party {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return m.partyVer, m.selfName, names
+}
+
+// PartyRestored:当前的队伍名单是不是上次存下来的(还没收到过实况的队伍消息)
+func (m *Meter) PartyRestored() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.restored != ""
 }
 
 func (m *Meter) PartyAdd(name string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if name != "" {
+	if name != "" && !m.party[name] {
 		m.party[name] = true
+		m.partyVer++
 	}
 }
 
 func (m *Meter) PartyRemove(name string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.party, name)
+	if m.party[name] {
+		delete(m.party, name)
+		m.partyVer++
+	}
 }
 
 // PartySize 是队友人数(不含自己;入队名单里有自己)
