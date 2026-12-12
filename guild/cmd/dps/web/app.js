@@ -63,17 +63,11 @@ function render() {
   const d = state.data;
   renderSegments(d.fights);
   const s = d.segment;
-  // 标题栏中间的摘要:Boss 战带 Boss 名,后面是全队合计。时长、每秒不放这里(2026-12-12 用户要求),
-  // 每人的每秒在列表里,场名和时长在悬停里
-  const sum = $("summary");
-  sum.replaceChildren();
-  if (s.rows.length) {
-    if (s.boss) sum.append(el("b", null, bossName(s) + " "));
-    sum.append(el("b", null, fmt(s.total)));
-    sum.title = `${s.label} · ${fmtSec(s.seconds)} · 全队 ${fmt(s.total / Math.max(1, s.seconds))}/秒`;
-  } else {
-    sum.title = ""; // 没数就空着,不放占位字(列表里已经有「等待战斗…」)
-  }
+  // 标题栏中间那块不放字(2026-12-12 用户要求:时长、合计、占位字都不要),只留作拖动窗口的空白;
+  // 场名、时长、全队合计和每秒放在悬停提示里
+  $("summary").title = s.rows.length
+    ? `${s.label} · ${fmtSec(s.seconds)} · 全队 ${fmt(s.total)} · ${fmt(s.total / Math.max(1, s.seconds))}/秒`
+    : "";
   const rows = $("rows");
   rows.replaceChildren();
   // 认不出自己(程序是游戏中途开的,没抓到进区):放在列表最上面,不让人到底部找
@@ -159,7 +153,8 @@ function renderStatus(st) {
   const parts = [live ? "抓包中" : st.game_running ? "没收到游戏包" : "等游戏开"];
   // 队友名单是上次存下来的(程序重开过,还没收到实况的入队名单),标出来:可能已经过时
   parts.push(st.self_known ? `队友 ${st.party} 人${st.party_saved ? "(上次记下的)" : ""}` : "还没认出自己");
-  parts.push(`游戏包 ${st.photon_total.toLocaleString("zh-CN")}`, `事件 ${st.events.toLocaleString("zh-CN")}`);
+  // 游戏包数涨得飞快、没参考价值,不放在状态栏(点开明细里每块网卡还有);事件数是进了统计的条数,留着
+  parts.push(`事件 ${st.events.toLocaleString("zh-CN")}`);
   if (st.proxies && st.proxies.length) parts.push(st.proxies.join("、"));
   $("stat").replaceChildren(dot, document.createTextNode(parts.join(" · ")));
   $("devs").replaceChildren(...(st.devices || []).map(d => {
