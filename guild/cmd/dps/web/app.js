@@ -72,8 +72,7 @@ function render() {
     sum.append(el("b", null, fmt(s.total)));
     sum.title = `${s.label} · ${fmtSec(s.seconds)} · 全队 ${fmt(s.total / Math.max(1, s.seconds))}/秒`;
   } else {
-    sum.textContent = d.fights.length ? "这段没有数" : "等待战斗";
-    sum.title = d.fights.length ? "这一段里没有数,换个范围看看" : "开打之后这里自动出现";
+    sum.title = ""; // 没数就空着,不放占位字(列表里已经有「等待战斗…」)
   }
   const rows = $("rows");
   rows.replaceChildren();
