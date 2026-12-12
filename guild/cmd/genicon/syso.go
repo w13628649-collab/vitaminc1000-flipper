@@ -70,6 +70,16 @@ var versionStrings = [][2]string{
 	{"ProductName", "albion guild"},
 }
 
+// dpsVersionStrings 是伤害统计(cmd/dps)那一档,FileDescription 和它的窗口标题一致
+var dpsVersionStrings = [][2]string{
+	{"CompanyName", "albion guild"},
+	{"FileDescription", "Albion 伤害统计"},
+	{"FileVersion", "0.0.0.0"},
+	{"InternalName", "albion-dps"},
+	{"OriginalFilename", "albion-dps.exe"},
+	{"ProductName", "albion guild"},
+}
+
 // versionInfo 编 VS_VERSIONINFO。每个节点都是同一种结构:
 // wLength、wValueLength、wType、以 NUL 结尾的 UTF-16 键名、补齐到 4 字节、值、
 // 补齐、子节点。wLength 包含全部子节点。
@@ -83,7 +93,7 @@ func versionInfo() []byte {
 	binary.LittleEndian.PutUint32(fixed[36:], 1)          // dwFileType = VFT_APP
 
 	var strs [][]byte
-	for _, kv := range versionStrings {
+	for _, kv := range cur.version {
 		v := utf16z(kv[1])
 		// 字符串节点的 wValueLength 按 WORD 计,含结尾 NUL
 		strs = append(strs, vsNode(kv[0], v, uint16(len(v)/2), 1))

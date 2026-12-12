@@ -79,11 +79,33 @@ func encodePNG(size int) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// profile 是一个程序的图标几何和版本信息。默认是行情终端(cmd/client);
+// -app dps 是伤害统计(cmd/dps),go generate ./cmd/dps 走这一档
+type profile struct {
+	logo    func(pixels) []layer
+	version [][2]string
+	pkg     string // 重新生成的命令里写的包,只用在生成物的注释里
+}
+
+var profiles = map[string]profile{
+	"client": {logo, versionStrings, "./cmd/client"},
+	"dps":    {dpsLogo, dpsVersionStrings, "./cmd/dps"},
+}
+
+// cur 是这次生成用的那一档。测试不改它,一直是行情终端
+var cur = profiles["client"]
+
 func main() {
+	app := flag.String("app", "client", "生成哪个程序的图标:client(行情终端)或 dps(伤害统计)")
 	client := flag.String("client", "cmd/client", "客户端包目录(.syso 和 icon/ 放这里)")
 	webui := flag.String("webui", "internal/webui/assets", "界面资源目录(logo-*.png 和 logo.svg 放这里)")
 	flag.Parse()
 	log.SetFlags(0)
+	p, ok := profiles[*app]
+	if !ok {
+		log.Fatalf("-app 只认 client / dps,不认 %q", *app)
+	}
+	cur = p
 
 	a, err := build()
 	if err != nil {

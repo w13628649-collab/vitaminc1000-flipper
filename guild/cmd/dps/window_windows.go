@@ -116,6 +116,7 @@ func showWindow(ctx context.Context, title, url string) bool {
 		DataPath:  filepath.Join(configDir(), "webview"),
 		WindowOptions: webview2.WindowOptions{
 			Title: title, Width: defaultW, Height: defaultH, Center: prefs.W == 0,
+			IconId: iconResourceID,
 		},
 	})
 	if w == nil {

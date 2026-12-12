@@ -147,7 +147,7 @@ const samples = 16
 // 直接平均 sRGB 值的话,铜锭在墨色底板上的边缘会发黑、看着比实际细。
 // alpha 是覆盖率,只有底板圆角外面才不是 255。
 func render(size int) *image.NRGBA {
-	layers := logo(pixelsFor(size))
+	layers := cur.logo(pixelsFor(size))
 	lin := make([][3]float64, len(layers))
 	for i, l := range layers {
 		lin[i] = [3]float64{toLinear(l.fill.R), toLinear(l.fill.G), toLinear(l.fill.B)}
@@ -213,8 +213,8 @@ func toSRGB(v float64) uint8 {
 func svgDoc() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 %d %d">`+"\n", grid, grid)
-	b.WriteString("<!-- 由 guild/cmd/genicon 生成,别手改:改 logo.go 再 go generate ./cmd/client -->\n")
-	for _, l := range logo(vector) {
+	b.WriteString("<!-- 由 guild/cmd/genicon 生成,别手改:改 logo.go 再 go generate " + cur.pkg + " -->\n")
+	for _, l := range cur.logo(vector) {
 		b.WriteString(l.shape.svg(hex(l.fill)))
 		b.WriteByte('\n')
 	}

@@ -55,3 +55,23 @@ func ingot(px pixels, x0, x1, y0, y1 float64) poly {
 		{x0, y1},
 	}
 }
+
+// dpsLogo 是伤害统计(cmd/dps)的图标:同一块墨色底板,上面三条往下变短的横条——
+// 就是伤害统计窗口本身的样子(魔兽世界那类统计插件的一排排条)。第一名铜色,后两名银色。
+//
+// 横条 x 从 3 起、最长到 13,正好以中线 8 左右居中;纵向 4..12,以中线上下居中。
+// 每条高 2 格、条间空 1 格:16px 下就是 2px 的条、1px 的缝,糊不到一起。
+func dpsLogo(px pixels) []layer {
+	x0, x1 := px.out(1), px.out(15)
+	rim := px.hairline()
+	bar := func(y, right float64) rrect {
+		return rrect{px.out(3), px.out(y), px.out(right), px.out(y + 2), 0}
+	}
+	return []layer{
+		{colRim, rrect{x0, x0, x1, x1, 2.5}},
+		{colInk, rrect{x0 + rim, x0 + rim, x1 - rim, x1 - rim, 2.5 - rim}},
+		{colBronze, bar(4, 13)},
+		{colSilver, bar(7, 10.5)},
+		{colSilver, bar(10, 8)},
+	}
+}
